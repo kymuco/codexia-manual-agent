@@ -1,0 +1,369 @@
+"""Opt-in Gen2 CWA dispatch journal; no automatic reconciliation.
+
+The caller owns journal location and must protect it as sensitive metadata.
+A durable fence forbids a second attempt even after a pre-POST failure.
+This module does not grant write authority, prove receipt, or admit recovery.
+"""
+
+import hmac
+import inspect
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from chatgpt_web_adapter import BrowserlessHTTPClient
+
+from codexia_manual_agent.domain.models import ProviderConversation
+from codexia_manual_agent.providers.chatgpt_http import ChatGPTHttpProvider
+from codexia_manual_agent.providers.model_provider_cognition import (
+    ModelProviderCognitionPort,
+)
+from codexia_manual_agent.role_core import (
+    CognitionHandoff,
+    CognitionOutcome,
+    CognitionPortRequest,
+)
+
+
+class DispatchAlreadyAdmitted(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, repr=False)
+class DispatchIdentity:
+    """Sensitive local metadata; presence is not provider acceptance proof."""
+
+    handoff_id: str
+    handoff_digest: str
+    request_id: str
+    work_id: str
+    conversation_id: str | None
+    user_message_id: str | None
+    parent_message_id: str | None
+    stage: str
+
+
+@dataclass(frozen=True, repr=False)
+class ObservedCwaAnswer:
+    """Sensitive current-branch observation; not admission or a provider receipt."""
+
+    conversation_id: str
+    user_message_id: str
+    assistant_message_id: str
+    text: str
+
+
+def observe_cwa_handoff(runtime, journal, handoff):
+    """Read one matching completed answer, or return None when unconfirmed."""
+    from chatgpt_web_adapter.direct_stream_reconciliation import confirmed_answer
+
+    if not isinstance(runtime, BrowserlessHTTPClient):
+        raise TypeError("requires CWA Direct HTTP client")
+    if not isinstance(journal, DispatchJournal):
+        raise TypeError("requires DispatchJournal")
+    if not isinstance(handoff, CognitionHandoff):
+        raise TypeError("requires CognitionHandoff")
+    identity = journal.lookup(handoff.handoff_id)
+    if identity is None:
+        return None
+    if (
+        not hmac.compare_digest(identity.handoff_digest, handoff.handoff_digest)
+        or identity.request_id != handoff.request_id
+        or identity.work_id != handoff.work_id
+    ):
+        raise ValueError("dispatch journal does not match handoff")
+    if (
+        identity.stage != "identity_saved"
+        or not identity.conversation_id
+        or not identity.user_message_id
+    ):
+        return None
+    payload = runtime._get_conversation_payload(identity.conversation_id)
+    answer = confirmed_answer(payload, user_message_id=identity.user_message_id)
+    if answer is None:
+        return None
+    return ObservedCwaAnswer(
+        conversation_id=identity.conversation_id,
+        user_message_id=identity.user_message_id,
+        assistant_message_id=answer.message_id,
+        text=answer.text,
+    )
+
+
+class DispatchJournal:
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+        self._read_only = False
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS cwa_dispatch_identity_v1 (
+                handoff_id TEXT PRIMARY KEY, handoff_digest TEXT NOT NULL,
+                request_id TEXT NOT NULL UNIQUE, work_id TEXT NOT NULL,
+                conversation_id TEXT, user_message_id TEXT UNIQUE,
+                parent_message_id TEXT, stage TEXT NOT NULL
+                CHECK(stage IN ('admitted','identity_saved'))
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS cwa_dispatch_failure_v1 (
+                handoff_id TEXT PRIMARY KEY, error_category TEXT NOT NULL,
+                request_stage TEXT NOT NULL
+            )""")
+
+    def record_failure(self, handoff, error):
+        # Only fixed labels are retained; exception messages/URLs never enter storage.
+        allowed_types = {
+            "RequestError",
+            "TimeoutError",
+            "OSError",
+            "ProviderError",
+            "ValueError",
+            "TypeError",
+        }
+        allowed_stages = {
+            "canonical_get",
+            "conversation_prepare",
+            "sentinel_prepare",
+            "sentinel_finalize",
+            "chat_requirements",
+            "file_upload",
+            "file_registration",
+            "file_finalize",
+            "other_http",
+        }
+        category, stage, current = "other", "unknown", error
+        for _ in range(8):
+            if current is None:
+                break
+            name = type(current).__name__
+            if name in allowed_types:
+                category = name
+            candidate = getattr(current, "request_stage", None)
+            if isinstance(candidate, str) and candidate in allowed_stages:
+                stage = candidate
+            current = current.__cause__
+        with closing(self._connect()) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO cwa_dispatch_failure_v1 VALUES (?,?,?)",
+                (handoff.handoff_id, category, stage),
+            )
+
+    def _connect(self):
+        if self._read_only:
+            raise PermissionError("read-only dispatch journal")
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+
+    @classmethod
+    def open_existing_read_only(cls, path):
+        """Open an existing journal without creating or migrating it."""
+        resolved = Path(path).expanduser().resolve(strict=True)
+        with closing(sqlite3.connect(resolved.as_uri() + "?mode=ro", uri=True)) as db:
+            present = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='cwa_dispatch_identity_v1'"
+            ).fetchone()
+        if present is None:
+            raise ValueError("dispatch journal schema is missing")
+        journal = cls.__new__(cls)
+        journal.path = resolved
+        journal._read_only = True
+        return journal
+
+    def lookup(self, handoff_id):
+        """Read a recorded identity; do not dispatch or change its state."""
+        if not isinstance(handoff_id, str) or not handoff_id.strip():
+            raise ValueError("handoff_id is required")
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            row = db.execute(
+                "SELECT handoff_id,handoff_digest,request_id,work_id,"
+                "conversation_id,user_message_id,parent_message_id,stage "
+                "FROM cwa_dispatch_identity_v1 WHERE handoff_id=?",
+                (handoff_id,),
+            ).fetchone()
+        return DispatchIdentity(*row) if row is not None else None
+
+    def reserve(self, handoff):
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                if db.execute(
+                    "SELECT 1 FROM cwa_dispatch_identity_v1 WHERE handoff_id=? OR request_id=?",
+                    (handoff.handoff_id, handoff.request_id),
+                ).fetchone():
+                    raise DispatchAlreadyAdmitted(
+                        "handoff already admitted; never automatically replay"
+                    )
+                db.execute(
+                    "INSERT INTO cwa_dispatch_identity_v1 (handoff_id,handoff_digest,request_id,work_id,stage) VALUES (?,?,?,?,?)",
+                    (
+                        handoff.handoff_id,
+                        handoff.handoff_digest,
+                        handoff.request_id,
+                        handoff.work_id,
+                        "admitted",
+                    ),
+                )
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+
+    def save_identity(self, handoff, identity):
+        if not isinstance(identity, dict) or set(identity) != {
+            "conversation_id",
+            "user_message_id",
+            "parent_message_id",
+            "temporary",
+        }:
+            raise ValueError("invalid dispatch identity")
+        mid = identity["user_message_id"]
+        cid = identity["conversation_id"]
+        parent = identity["parent_message_id"]
+        if (
+            not isinstance(mid, str)
+            or not mid
+            or mid.strip() != mid
+            or identity["temporary"] is not False
+        ):
+            raise ValueError("invalid dispatch identity")
+        if any(
+            v is not None and (not isinstance(v, str) or not v or v.strip() != v)
+            for v in (cid, parent)
+        ):
+            raise ValueError("invalid dispatch identity")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "UPDATE cwa_dispatch_identity_v1 SET conversation_id=?,user_message_id=?,parent_message_id=?,stage=? WHERE handoff_id=? AND handoff_digest=? AND request_id=? AND work_id=? AND stage=?",
+                    (
+                        cid,
+                        mid,
+                        parent,
+                        "identity_saved",
+                        handoff.handoff_id,
+                        handoff.handoff_digest,
+                        handoff.request_id,
+                        handoff.work_id,
+                        "admitted",
+                    ),
+                )
+                if row.rowcount != 1:
+                    raise ValueError("handoff not uniquely admitted")
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+
+
+class _BoundClient:
+    def __init__(self, runtime, journal, handoff, expected_conversation):
+        self._runtime = runtime
+        self._journal = journal
+        self._handoff = handoff
+        self._expected_conversation = expected_conversation
+
+    def __getattr__(self, name):
+        return getattr(self._runtime, name)
+
+    def send(self, *args, **kwargs):
+        if "on_dispatch_identity" in kwargs:
+            raise ValueError("duplicate dispatch hook")
+
+        def save(identity):
+            if self._expected_conversation is not None and (
+                not isinstance(identity, dict)
+                or identity.get("conversation_id") != self._expected_conversation
+            ):
+                raise ValueError("dispatch conversation changed before POST")
+            self._journal.save_identity(self._handoff, identity)
+
+        return self._runtime.send(*args, on_dispatch_identity=save, **kwargs)
+
+
+class DurableCwaCognitionPort:
+    """Explicitly selected experiment; depends on the new CWA callback contract."""
+
+    def __init__(
+        self,
+        runtime,
+        journal,
+        *,
+        model="gpt-6-instant",
+        reasoning_effort=None,
+        timeout=120.0,
+        conversation_id=None,
+        response_verifier=None,
+    ):
+        if (
+            not isinstance(runtime, BrowserlessHTTPClient)
+            or type(runtime).send is not BrowserlessHTTPClient.send
+        ):
+            raise TypeError("requires the inspected CWA Direct HTTP implementation")
+        if "on_dispatch_identity" not in inspect.signature(runtime.send).parameters:
+            raise TypeError("CWA does not provide dispatch identity hook")
+        if not isinstance(journal, DispatchJournal):
+            raise TypeError("requires DispatchJournal")
+        if not callable(response_verifier):
+            raise TypeError("a canonical response verifier is required")
+        if conversation_id is not None and (
+            not isinstance(conversation_id, str)
+            or not conversation_id
+            or conversation_id.strip() != conversation_id
+        ):
+            raise ValueError("conversation_id must be canonical")
+        self._runtime = runtime
+        self._journal = journal
+        self._conversation_id = conversation_id
+        self._response_verifier = response_verifier
+        self._model = model
+        self._effort = reasoning_effort
+        self._timeout = timeout
+
+    @property
+    def port_id(self):
+        return "model-provider:chatgpt-http-durable-experimental"
+
+    def preflight_read_only(self):
+        provider = ChatGPTHttpProvider(
+            client=self._runtime,
+            model=self._model,
+            reasoning_effort=self._effort,
+            timeout=self._timeout,
+        )
+        provider.preflight_read_only()
+
+    def complete(self, request):
+        if not isinstance(request, CognitionPortRequest):
+            raise TypeError("expected CognitionPortRequest")
+        if request.handoff.port_id != self.port_id:
+            raise ValueError("wrong port")
+        self._journal.reserve(request.handoff)
+        bound = _BoundClient(
+            self._runtime, self._journal, request.handoff, self._conversation_id
+        )
+        provider = ChatGPTHttpProvider(
+            client=bound,
+            model=self._model,
+            reasoning_effort=self._effort,
+            timeout=self._timeout,
+        )
+        provider_request = ModelProviderCognitionPort._provider_request(request)
+        if self._conversation_id is not None:
+            provider_request = replace(
+                provider_request,
+                conversation=ProviderConversation(
+                    conversation_id=self._conversation_id
+                ),
+            )
+        try:
+            response = provider.send(provider_request)
+            self._response_verifier(provider, response)
+        except Exception as exc:
+            try:
+                self._journal.record_failure(request.handoff, exc)
+            except Exception:  # noqa: BLE001, S110 - diagnostics cannot change outcome
+                pass  # Diagnostics must never alter the write outcome or allow replay.
+            raise
+        return CognitionOutcome.succeeded(request.request, output_text=response.text)

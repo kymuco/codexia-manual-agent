@@ -28,7 +28,7 @@ Documentation = "https://github.com/kymuco/codexia-manual-agent/tree/main/docs"
 
 [project.optional-dependencies]
 web = [
-  "chatgpt-web-adapter[browser] @ git+https://github.com/kymuco/chatgpt-web-adapter.git@a1fdc57caef86ab0c0ead01102e7ccced83cfd70",
+  "chatgpt-web-adapter[browser] @ git+https://github.com/kymuco/chatgpt-web-adapter.git@6df319af5ba88313b1f67b2a75bd5fb7e557b6ff",
 ]
 test = ["pytest>=8"]
 

@@ -7,8 +7,8 @@ import json
 import unittest
 
 
-_EXPECTED_ADAPTER_VERSION = "0.3.0"
-_EXPECTED_ADAPTER_COMMIT = "a1fdc57caef86ab0c0ead01102e7ccced83cfd70"
+_EXPECTED_ADAPTER_VERSION = "0.4.1"
+_EXPECTED_ADAPTER_COMMIT = "6df319af5ba88313b1f67b2a75bd5fb7e557b6ff"
 
 
 @unittest.skipUnless(

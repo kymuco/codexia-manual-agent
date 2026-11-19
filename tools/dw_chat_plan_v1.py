@@ -108,18 +108,84 @@ def _read_port(args):
     return BrowserlessHTTPClient(auth_file=args.auth_file)
 
 
+def _assert_pinned_dispatch_cwa():
+    """Require the tested installed CWA commit and reject mixed source imports."""
+    import importlib.metadata
+    import inspect
+
+    from chatgpt_web_adapter.browserless_http import BrowserlessHTTPClient
+
+    expected = "6df319af5ba88313b1f67b2a75bd5fb7e557b6ff"
+    distribution = importlib.metadata.distribution("chatgpt-web-adapter")
+    direct_url = distribution.read_text("direct_url.json")
+    if direct_url is None:
+        raise ValueError("durable dispatch requires the exact installed CWA Git commit")
+    vcs = json.loads(direct_url).get("vcs_info") or {}
+    if vcs.get("vcs") != "git" or vcs.get("commit_id") != expected:
+        raise ValueError("installed CWA commit does not match durable dispatch pin")
+    installed = Path(
+        distribution.locate_file("chatgpt_web_adapter/browserless_http.py")
+    ).resolve()
+    if Path(inspect.getfile(BrowserlessHTTPClient)).resolve() != installed:
+        raise ValueError("CWA import does not match its installed distribution")
+
+
 def _port(args):
     from tools.dw_chatgpt_http_bootstrap_v0 import _assert_cwa_source
     from tools.dw_research_http import _VerifiedHTTPProvider
 
-    _assert_cwa_source(Path(args.cwa_root))
-    if not Path(args.auth_file).is_file():
+    journal_path = getattr(args, "dispatch_journal", None)
+    dispatch_conversation = getattr(args, "dispatch_conversation", None)
+    if bool(journal_path) != bool(dispatch_conversation):
+        raise ValueError(
+            "--dispatch-journal and --dispatch-conversation must be provided together"
+        )
+    if not args.auth_file or not Path(args.auth_file).is_file():
         raise ValueError("CWA auth file missing")
+    if not journal_path and not args.cwa_root:
+        raise ValueError("--cwa-root is required for the source-based provider")
+    if journal_path:
+        _assert_pinned_dispatch_cwa()
+        from chatgpt_web_adapter.browserless_http import BrowserlessHTTPClient
+
+        from codexia_manual_agent.providers.cwa_durable_cognition import (
+            DispatchJournal,
+            DurableCwaCognitionPort,
+        )
+        from tools.dw_chatgpt_http_bootstrap_v0 import _verify_canonical
+
+        runtime = BrowserlessHTTPClient(auth_file=args.auth_file, timeout=240)
+        return DurableCwaCognitionPort(
+            runtime,
+            DispatchJournal(journal_path),
+            model=args.model,
+            reasoning_effort=args.reasoning_effort,
+            timeout=240.0,
+            conversation_id=dispatch_conversation,
+            response_verifier=_verify_canonical,
+        )
+    _assert_cwa_source(Path(args.cwa_root))
     provider = _VerifiedHTTPProvider(
         auth_file=args.auth_file, model=args.model,
         reasoning_effort=args.reasoning_effort, timeout=240.0,
     )
     return ModelProviderCognitionPort(provider)
+
+
+def _require_distinct_dispatch_chat(args, source_conversation):
+    destination = getattr(args, "dispatch_conversation", None)
+    if destination is None:
+        return
+    from uuid import UUID
+
+    try:
+        canonical = str(UUID(destination))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("interpreter dispatch chat must be a canonical UUID") from exc
+    if canonical != destination:
+        raise ValueError("interpreter dispatch chat must be a canonical UUID")
+    if canonical == source_conversation:
+        raise ValueError("interpreter dispatch chat must differ from source chat")
 
 
 def _report(store, work_id):
@@ -231,6 +297,12 @@ def _parser():
         p.add_argument("--send", action="store_true")
         p.add_argument("--cwa-root")
         p.add_argument("--auth-file")
+        p.add_argument(
+            "--dispatch-journal", help="Opt in to durable dispatch identity using this journal"
+        )
+        p.add_argument(
+            "--dispatch-conversation", help="Dedicated existing chat for the interpreter model request"
+        )
         p.add_argument("--model", default="gpt-6")
         p.add_argument("--reasoning-effort", default="high", choices=(
             "instant", "medium", "high", "standard", "extended",
@@ -262,12 +334,19 @@ def main(argv=None):
     try:
         store_path = Path(args.store)
         if args.action == "plan":
-            if not args.cwa_root or not args.auth_file:
-                raise ValueError("--cwa-root and --auth-file required for CWA read")
+            if bool(args.dispatch_journal) != bool(args.dispatch_conversation):
+                raise ValueError("durable dispatch requires both journal and conversation")
+            durable = bool(args.send and args.dispatch_journal and args.dispatch_conversation)
+            if not args.auth_file or (not durable and not args.cwa_root):
+                raise ValueError("--auth-file and a CWA source or durable dispatch are required")
             from tools.dw_chatgpt_http_bootstrap_v0 import _assert_cwa_source
-            _assert_cwa_source(Path(args.cwa_root))
+            if durable:
+                _assert_pinned_dispatch_cwa()
+            else:
+                _assert_cwa_source(Path(args.cwa_root))
             source = _source_from_message(args, _read_port(args))
             if args.send:
+                _require_distinct_dispatch_chat(args, source.conversation_id)
                 _confirm_send()
                 port = _port(args)
             else:
@@ -301,6 +380,7 @@ def main(argv=None):
                 elif not args.send:
                     result = {"status": "NO_SEND", "work": pre}
                 else:
+                    _require_distinct_dispatch_chat(args, pre["conversation_id"])
                     _confirm_send()
                     result = _advance(store, work_id, _port(args))
         print(json.dumps(result, ensure_ascii=False, indent=2))
