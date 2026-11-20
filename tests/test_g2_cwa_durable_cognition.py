@@ -1,6 +1,9 @@
 """Offline contract tests for the opt-in CWA durable Gen2 port."""
 
+import hashlib
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from types import SimpleNamespace
 
@@ -111,6 +114,141 @@ def test_verification_is_required_before_role_result(tmp_path, monkeypatch):
     with pytest.raises(CognitionTransportPortError):
         CognitionTransportBridge(store).dispatch_once(request, port)
     assert not any(e.kind == "role.completed" for e in store.events(work.work_id))
+    handoff = project_cognition_handoff(store.events(work.work_id), request.request_id)
+    observation = DispatchJournal.open_existing_read_only(
+        journal.path
+    ).lookup_response_observation(handoff.handoff_id)
+    assert observation.conversation_id == "synthetic-chat"
+    assert observation.assistant_message_id == "synthetic-response"
+    assert (
+        observation.response_sha256 == hashlib.sha256(b"synthetic answer").hexdigest()
+    )
+    assert "synthetic-response" not in repr(observation)
+    assert b"synthetic answer" not in journal.path.read_bytes()
+    from tools.dw_g2_cwa_supervisor_v0 import inspect_handoff
+
+    report = inspect_handoff(
+        work_store=store.path, journal=journal.path, work_id=work.work_id
+    )
+    assert report["response_observation_saved"] is True
+    assert report["result_admission"] is False
+    assert "synthetic-response" not in str(report) and "synthetic answer" not in str(
+        report
+    )
+
+
+def test_failed_observation_blocks_admission_without_second_send(tmp_path, monkeypatch):
+    calls, verified = [], []
+
+    def send(self, prompt, *, on_dispatch_identity, **kwargs):
+        on_dispatch_identity(
+            {
+                "conversation_id": "synthetic-chat",
+                "user_message_id": "synthetic-user",
+                "parent_message_id": "synthetic-parent",
+                "temporary": False,
+            }
+        )
+        calls.append(1)
+        return SimpleNamespace(
+            text="synthetic answer",
+            request=None,
+            metrics=None,
+            conversation=SimpleNamespace(
+                conversation_id="synthetic-chat", message_id="synthetic-response"
+            ),
+        )
+
+    runtime = _runtime(monkeypatch, send)
+    journal = DispatchJournal(tmp_path / "journal.sqlite")
+    monkeypatch.setattr(
+        journal,
+        "observe_response",
+        lambda *_: (_ for _ in ()).throw(OSError("synthetic")),
+    )
+    store = SqliteWorkStore(tmp_path / "work.sqlite")
+    work, _, request = _requested(store)
+    port = DurableCwaCognitionPort(
+        runtime, journal, response_verifier=lambda *_: verified.append(1)
+    )
+    bridge = CognitionTransportBridge(store)
+    with pytest.raises(CognitionTransportPortError):
+        bridge.dispatch_once(request, port)
+    bridge.dispatch_once(request, port)
+    assert calls == [1] and not verified
+    assert not any(e.kind == "role.completed" for e in store.events(work.work_id))
+
+
+def test_response_observation_rejects_different_conversation(tmp_path, monkeypatch):
+    def send(self, prompt, *, on_dispatch_identity, **kwargs):
+        on_dispatch_identity(
+            {
+                "conversation_id": "original-chat",
+                "user_message_id": "synthetic-user",
+                "parent_message_id": "synthetic-parent",
+                "temporary": False,
+            }
+        )
+        return SimpleNamespace(
+            text="synthetic answer",
+            request=None,
+            metrics=None,
+            conversation=SimpleNamespace(
+                conversation_id="other-chat", message_id="synthetic-response"
+            ),
+        )
+
+    runtime = _runtime(monkeypatch, send)
+    journal = DispatchJournal(tmp_path / "journal.sqlite")
+    store = SqliteWorkStore(tmp_path / "work.sqlite")
+    work, _, request = _requested(store)
+    port = DurableCwaCognitionPort(runtime, journal, response_verifier=lambda *_: None)
+    with pytest.raises(CognitionTransportPortError):
+        CognitionTransportBridge(store).dispatch_once(request, port)
+    handoff = project_cognition_handoff(store.events(work.work_id), request.request_id)
+    assert journal.lookup_response_observation(handoff.handoff_id) is None
+    assert not any(e.kind == "role.completed" for e in store.events(work.work_id))
+
+
+def test_response_observation_survives_abrupt_exit_before_verification(tmp_path):
+    path = tmp_path / "journal.sqlite"
+    script = """
+import os,sys
+from types import SimpleNamespace
+from codexia_manual_agent.providers.cwa_durable_cognition import DispatchJournal
+j=DispatchJournal(sys.argv[1])
+h=SimpleNamespace(handoff_id='handoff',handoff_digest='digest',request_id='request',work_id='work')
+j.reserve(h)
+j.save_identity(h,{'conversation_id':'chat','user_message_id':'user','parent_message_id':'parent','temporary':False})
+j.observe_response(h,SimpleNamespace(text='synthetic private response',conversation=SimpleNamespace(conversation_id='chat',message_id='assistant')))
+os._exit(23)
+"""
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", script, str(path)],
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 23
+    observation = DispatchJournal.open_existing_read_only(
+        path
+    ).lookup_response_observation("handoff")
+    assert observation.assistant_message_id == "assistant"
+    assert (
+        observation.response_sha256
+        == hashlib.sha256(b"synthetic private response").hexdigest()
+    )
+    assert b"synthetic private response" not in path.read_bytes()
+
+
+def test_reading_legacy_journal_does_not_create_observation_table(tmp_path):
+    path = tmp_path / "legacy.sqlite"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE cwa_dispatch_identity_v1 (handoff_id TEXT)")
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    reader = DispatchJournal.open_existing_read_only(path)
+    assert reader.lookup_response_observation("handoff") is None
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
 
 
 def test_wrong_cwa_implementation_rejected(tmp_path):

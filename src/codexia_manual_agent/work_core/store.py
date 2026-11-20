@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
@@ -263,6 +264,7 @@ class SqliteWorkStore:
         expected_revision: int,
         event: WorkEvent,
         read_preconditions: tuple[WorkSnapshot, ...] = (),
+        _transaction_guard: Callable[[sqlite3.Connection], None] | None = None,
     ) -> WorkSnapshot:
         if type(expected_revision) is not int or expected_revision < 0:
             raise ValueError("expected_revision must be a non-negative integer")
@@ -276,6 +278,8 @@ class SqliteWorkStore:
         try:
             connection.execute("BEGIN IMMEDIATE")
             self._require_work_row(connection, work_id)
+            if _transaction_guard is not None:
+                _transaction_guard(connection)
 
             event_id_row = connection.execute(
                 "SELECT * FROM g2_work_event_v1 WHERE event_id = ?",

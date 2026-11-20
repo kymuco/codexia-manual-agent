@@ -5,6 +5,7 @@ A durable fence forbids a second attempt even after a pre-POST failure.
 This module does not grant write authority, prove receipt, or admit recovery.
 """
 
+import hashlib
 import hmac
 import inspect
 import sqlite3
@@ -23,6 +24,30 @@ from codexia_manual_agent.role_core import (
     CognitionHandoff,
     CognitionOutcome,
     CognitionPortRequest,
+)
+
+_FAILURE_TYPES = frozenset(
+    {
+        "RequestError",
+        "TimeoutError",
+        "OSError",
+        "ProviderError",
+        "ValueError",
+        "TypeError",
+    }
+)
+_FAILURE_STAGES = frozenset(
+    {
+        "canonical_get",
+        "conversation_prepare",
+        "sentinel_prepare",
+        "sentinel_finalize",
+        "chat_requirements",
+        "file_upload",
+        "file_registration",
+        "file_finalize",
+        "other_http",
+    }
 )
 
 
@@ -52,6 +77,16 @@ class ObservedCwaAnswer:
     user_message_id: str
     assistant_message_id: str
     text: str
+
+
+@dataclass(frozen=True, repr=False)
+class ResponseObservation:
+    """Unverified transport metadata; neither a claim nor Work admission."""
+
+    handoff_id: str
+    conversation_id: str
+    assistant_message_id: str
+    response_sha256: str
 
 
 def observe_cwa_handoff(runtime, journal, handoff):
@@ -108,37 +143,92 @@ class DispatchJournal:
                 handoff_id TEXT PRIMARY KEY, error_category TEXT NOT NULL,
                 request_stage TEXT NOT NULL
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS cwa_response_observation_v1 (
+                handoff_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
+                assistant_message_id TEXT NOT NULL, response_sha256 TEXT NOT NULL
+            )""")
+
+    def observe_response(self, handoff, response):
+        """Save returned identity and digest before verifier/Work admission.
+
+        This records a local observation, not authenticated provenance, a
+        provider receipt, a globally unique claim, or permission to recover.
+        """
+        conversation = getattr(response, "conversation", None)
+        cid = getattr(conversation, "conversation_id", None)
+        mid = getattr(conversation, "message_id", None)
+        response_text = getattr(response, "text", None)
+        if any(not isinstance(v, str) or not v or v.strip() != v for v in (cid, mid)):
+            raise ValueError("response observation requires canonical IDs")
+        if not isinstance(response_text, str) or not response_text.strip():
+            raise ValueError("response observation requires response text")
+        digest = hashlib.sha256(response_text.encode("utf-8")).hexdigest()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                dispatch = db.execute(
+                    "SELECT handoff_digest,request_id,work_id,conversation_id,user_message_id,stage "
+                    "FROM cwa_dispatch_identity_v1 WHERE handoff_id=?",
+                    (handoff.handoff_id,),
+                ).fetchone()
+                if (
+                    dispatch is None
+                    or dispatch[0] != handoff.handoff_digest
+                    or dispatch[1] != handoff.request_id
+                    or dispatch[2] != handoff.work_id
+                    or dispatch[5] != "identity_saved"
+                    or not dispatch[4]
+                    or (dispatch[3] is not None and dispatch[3] != cid)
+                    or dispatch[4] == mid
+                ):
+                    raise ValueError("response observation does not match dispatch")
+                existing = db.execute(
+                    "SELECT conversation_id,assistant_message_id,response_sha256 "
+                    "FROM cwa_response_observation_v1 WHERE handoff_id=?",
+                    (handoff.handoff_id,),
+                ).fetchone()
+                if existing is None:
+                    db.execute(
+                        "INSERT INTO cwa_response_observation_v1 VALUES (?,?,?,?)",
+                        (handoff.handoff_id, cid, mid, digest),
+                    )
+                elif existing != (cid, mid, digest):
+                    raise ValueError(
+                        "response observation conflicts with prior metadata"
+                    )
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+
+    def lookup_response_observation(self, handoff_id):
+        """Read saved metadata without migration; old journals return None."""
+        if not isinstance(handoff_id, str) or not handoff_id.strip():
+            raise ValueError("handoff_id is required")
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            exists = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cwa_response_observation_v1'"
+            ).fetchone()
+            if exists is None:
+                return None
+            row = db.execute(
+                "SELECT handoff_id,conversation_id,assistant_message_id,response_sha256 "
+                "FROM cwa_response_observation_v1 WHERE handoff_id=?",
+                (handoff_id,),
+            ).fetchone()
+        return ResponseObservation(*row) if row is not None else None
 
     def record_failure(self, handoff, error):
         # Only fixed labels are retained; exception messages/URLs never enter storage.
-        allowed_types = {
-            "RequestError",
-            "TimeoutError",
-            "OSError",
-            "ProviderError",
-            "ValueError",
-            "TypeError",
-        }
-        allowed_stages = {
-            "canonical_get",
-            "conversation_prepare",
-            "sentinel_prepare",
-            "sentinel_finalize",
-            "chat_requirements",
-            "file_upload",
-            "file_registration",
-            "file_finalize",
-            "other_http",
-        }
         category, stage, current = "other", "unknown", error
         for _ in range(8):
             if current is None:
                 break
             name = type(current).__name__
-            if name in allowed_types:
+            if name in _FAILURE_TYPES:
                 category = name
             candidate = getattr(current, "request_stage", None)
-            if isinstance(candidate, str) and candidate in allowed_stages:
+            if isinstance(candidate, str) and candidate in _FAILURE_STAGES:
                 stage = candidate
             current = current.__cause__
         with closing(self._connect()) as db:
@@ -182,6 +272,30 @@ class DispatchJournal:
                 (handoff_id,),
             ).fetchone()
         return DispatchIdentity(*row) if row is not None else None
+
+    def lookup_failure(self, handoff_id):
+        """Read only allowlisted diagnostic labels, never the exception text."""
+        if not isinstance(handoff_id, str) or not handoff_id.strip():
+            raise ValueError("handoff_id is required")
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            present = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cwa_dispatch_failure_v1'"
+            ).fetchone()
+            if not present:
+                return None
+            row = db.execute(
+                "SELECT error_category,request_stage FROM cwa_dispatch_failure_v1 WHERE handoff_id=?",
+                (handoff_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "category": row[0] if row[0] in _FAILURE_TYPES else "other",
+                "stage": row[1] if row[1] in _FAILURE_STAGES else "unknown",
+            }
+
+    def has_recorded_failure(self, handoff_id):
+        return self.lookup_failure(handoff_id) is not None
 
     def reserve(self, handoff):
         with closing(self._connect()) as db:
@@ -359,6 +473,7 @@ class DurableCwaCognitionPort:
             )
         try:
             response = provider.send(provider_request)
+            self._journal.observe_response(request.handoff, response)
             self._response_verifier(provider, response)
         except Exception as exc:
             try:

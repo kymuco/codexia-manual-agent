@@ -126,7 +126,7 @@ c.send('synthetic private request')
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
-def test_supervisor_crash_retains_temp_but_job_stops_worker(tmp_path):
+def test_supervisor_crash_cleans_temp_after_job_stops_worker(tmp_path):
     import subprocess
     import time
 
@@ -147,6 +147,203 @@ def stop_parent():
  os._exit(78)
 threading.Thread(target=stop_parent,daemon=True).start()
 run_owned_attempt([sys.executable,"-B","-c",worker,started,after],cwd=cwd,temp_root=root,timeout=15)
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            supervisor,
+            str(root),
+            str(started),
+            str(after),
+            str(tmp_path),
+            worker,
+        ],
+        capture_output=True,
+        timeout=12,
+        check=False,
+    )
+    assert result.returncode == 77 and started.exists()
+    time.sleep(3.5)
+    assert not after.exists()
+    assert list(root.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
+def test_watchdog_start_failure_does_not_start_worker(tmp_path, monkeypatch):
+    import codexia_manual_agent.execution.cwa_owned_temp as owned
+
+    root = tmp_path / "owned-root"
+    root.mkdir()
+    started = tmp_path / "worker-started"
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("synthetic watchdog failure")
+
+    monkeypatch.setattr(owned, "_Watchdog", fail)
+    script = "import sys; from pathlib import Path; Path(sys.argv[1]).touch()"
+    with pytest.raises(RuntimeError, match="synthetic watchdog failure"):
+        run_owned_attempt(
+            [sys.executable, "-c", script, str(started)],
+            cwd=tmp_path,
+            temp_root=root,
+            timeout=10,
+        )
+    assert not started.exists()
+    assert len(list(root.iterdir())) == 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
+def test_owned_launcher_preserves_stdio_and_exit_status(tmp_path):
+    import subprocess
+
+    root = tmp_path / "owned-root"
+    root.mkdir()
+    worker = (
+        "import sys,tempfile; value=input(); "
+        "f=tempfile.NamedTemporaryFile(delete=False); f.close(); "
+        "print('response:'+value); print('diagnostic',file=sys.stderr); sys.exit(17)"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "codexia_manual_agent.execution.cwa_owned_run",
+            "--temp-root",
+            str(root),
+            "--cwd",
+            str(tmp_path),
+            "--timeout",
+            "15",
+            "--",
+            sys.executable,
+            "-B",
+            "-c",
+            worker,
+        ],
+        input="synthetic input\n",
+        text=True,
+        capture_output=True,
+        timeout=25,
+        check=False,
+    )
+    assert result.returncode == 17
+    assert result.stdout.strip() == "response:synthetic input"
+    assert result.stderr.strip() == "diagnostic"
+    assert list(root.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
+def test_owned_launcher_runs_real_dw6_cli_help_without_send(tmp_path):
+    import subprocess
+
+    root = tmp_path / "owned-root"
+    root.mkdir()
+    repo = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "codexia_manual_agent.execution.cwa_owned_run",
+            "--temp-root",
+            str(root),
+            "--cwd",
+            str(repo),
+            "--timeout",
+            "15",
+            "--",
+            sys.executable,
+            "-B",
+            str(repo / "tools" / "dw6_governed_work_loop_v1.py"),
+            "--help",
+        ],
+        text=True,
+        capture_output=True,
+        timeout=25,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert "usage:" in result.stdout
+    assert list(root.iterdir()) == []
+
+
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
+def test_owned_launcher_timeout_never_replays_command(tmp_path):
+    import subprocess
+
+    root = tmp_path / "owned-root"
+    root.mkdir()
+    calls = tmp_path / "calls"
+    worker = (
+        "import sys,time; from pathlib import Path; "
+        "p=Path(sys.argv[1]); p.write_text(p.read_text()+'1' if p.exists() else '1'); "
+        "time.sleep(30)"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "codexia_manual_agent.execution.cwa_owned_run",
+            "--temp-root",
+            str(root),
+            "--cwd",
+            str(tmp_path),
+            "--timeout",
+            "2",
+            "--",
+            sys.executable,
+            "-B",
+            "-c",
+            worker,
+            str(calls),
+        ],
+        text=True,
+        capture_output=True,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 124
+    assert "before any retry" in result.stderr
+    assert calls.read_text() == "1"
+    assert list(root.iterdir()) == []
+
+
+
+
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
+def test_watchdog_crash_and_supervisor_crash_retain_files(tmp_path):
+    import subprocess
+    import time
+
+    root = tmp_path / "owned-root"
+    root.mkdir()
+    started = tmp_path / "worker-started"
+    after = tmp_path / "should-not-appear"
+    worker = "import sys,time,tempfile; from pathlib import Path; f=tempfile.NamedTemporaryFile(delete=False); f.close(); Path(sys.argv[1]).touch(); time.sleep(3); Path(sys.argv[2]).touch()"
+    supervisor = """
+import os,sys,time,threading
+from pathlib import Path
+import codexia_manual_agent.execution.cwa_owned_temp as owned
+real=owned._Watchdog
+def fail_after_ready(*args):
+ watchdog=real(*args); watchdog.process.terminate(); watchdog.process.wait(); return watchdog
+owned._Watchdog=fail_after_ready
+root,started,after,cwd,worker=sys.argv[1:]
+def stop_parent():
+ for _ in range(300):
+  if Path(started).exists(): os._exit(77)
+  time.sleep(.025)
+ os._exit(78)
+threading.Thread(target=stop_parent,daemon=True).start()
+owned.run_owned_attempt([sys.executable,'-B','-c',worker,started,after],cwd=cwd,temp_root=root,timeout=15)
 """
     result = subprocess.run(
         [

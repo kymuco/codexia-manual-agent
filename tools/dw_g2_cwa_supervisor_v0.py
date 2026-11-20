@@ -54,6 +54,9 @@ def inspect_handoff(*, work_store, journal, work_id, request_id=None, runtime=No
         "journal_state": "missing" if identity is None else identity.stage,
         "chat_id_saved": bool(identity and identity.conversation_id),
         "user_message_id_saved": bool(identity and identity.user_message_id),
+        "response_observation_saved": False,
+        "transport_failure_recorded": False,
+        "transport_failure": None,
         "observation": "not_requested",
         "work_modified": False,
         "model_post": False,
@@ -66,6 +69,14 @@ def inspect_handoff(*, work_store, journal, work_id, request_id=None, runtime=No
         or identity.work_id != handoff.work_id
     ):
         raise ValueError("journal binding does not match Work handoff")
+    if identity is not None:
+        report["response_observation_saved"] = (
+            readonly_journal.lookup_response_observation(handoff.handoff_id) is not None
+        )
+        report["transport_failure"] = readonly_journal.lookup_failure(
+            handoff.handoff_id
+        )
+        report["transport_failure_recorded"] = report["transport_failure"] is not None
     if runtime is not None:
         observed = observe_cwa_handoff(runtime, readonly_journal, handoff)
         report["observation"] = (
