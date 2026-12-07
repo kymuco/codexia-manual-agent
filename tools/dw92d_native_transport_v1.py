@@ -75,7 +75,7 @@ def request_binding(root, request_id, *, active):
     from tools import dw92c_host_v1 as persistent
     host = persistent.runtime(root,recovery_only=True)
     session=rt.read_json(Path(root)/'session.json');store=host.store
-    j.require(session['scope']['mode']==MODE and session['effect_mode']=='github-live', 'UNIFIED_SESSION_SCOPE')
+    j.require(session['scope']['mode']==MODE and session['effect_mode'] in ('github-live','local-project-live'), 'UNIFIED_SESSION_SCOPE')
     ev = host.store.events(host.wid)
     roles = [r for r in project_role_runs(ev) if r.request_id==request_id and r.state is RoleRunState.REQUESTED]
     j.require(len(roles)==1,'UNIFIED_REQUEST_FRONTIER')

@@ -18,7 +18,7 @@ from codexia_manual_agent.workflow_orchestration import project_durable_work_yie
 from tools import dw85_standalone_driver_v1 as rt, dw89_program_v1 as j
 from tools import dw92a_native_smoke_cli_v1 as native, dw92b_execution_cli_v1 as dev
 
-from tools import dw92d_adaptive_session_v1 as adaptive, dw92d_research_session_v1 as research
+from tools import dw92d_adaptive_session_v1 as adaptive, dw92d_research_session_v1 as research, dw92d_project_execution_v1 as project_exec
 
 SCHEMA='codexia.dw92c.registry-entry.v1'
 REGISTRY='codexia.dw92c.registry.v1'
@@ -78,6 +78,9 @@ def load_session(root):
     elif s['schema']==research.SCHEMA:
         v=research.validate(s,store);expected=cfg
         path=research.host.Host.ledger_path(store,wid);kind='reviewed-research';module=research
+    elif s['schema']==project_exec.SCHEMA:
+        v=project_exec.validate(s,store);expected=cfg
+        path=project_exec.host.Host.ledger_path(store,wid);kind='project-execution';module=project_exec
     elif s['schema']==native.SCHEMA:
         j.require(set(s)=={'schema','kind','work_id','scope','config','session_sha256'},'REGISTRY_SESSION_FIELDS')
         v=native.provider(s['kind']);expected=native.n.config_for(store,v,wid,s['scope'],**kw)
@@ -117,9 +120,18 @@ def inspect(root,*,timeline=False):
             if n.state is CapabilityNeedState.SUCCEEDED and n.need.binding==research.p.RUN:
                 obs=dev.old.plain(n.outcome.observation)
                 out['research_runs'].append({**{k:obs[k] for k in ('assessment','protocol_sha256','result_sha256','model_steps','scientific_validity_verified')},'run_id':obs['identity']['run_id'],'artifact_sha256':obs['artifact']['sha256']})
+    if kind=='project-execution':
+        out.update(project=s['profile']['project'],repository=s['profile']['project'],commit=s['profile']['pin']['commit'],project_attempts=[],source_reads=0)
+        for n in caps:
+            if n.state is not CapabilityNeedState.SUCCEEDED:continue
+            obs=dev.old.plain(n.outcome.observation)
+            if n.need.binding==project_exec.p.READ:out['source_reads']+=1
+            if n.need.binding==project_exec.p.TEST:
+                if 'result' in obs:out['project_attempts'].append(dict(attempt=obs['attempt'],exit_code=obs['result']['exit_code'],candidate_sha256=obs['candidate']['tree_sha256'],output_sha256=obs['result']['output_sha256']))
+                else:out['project_attempts'].append(dict(error=obs['error']))
     if path.exists() or path.is_symlink():
         ledger=ReadJournal(path,s['config']);rows=ledger.events();keys=lambda kind:{x['data']['key'] for x in rows if x['kind']==kind};cps=keys('checkpoint')
-        out.update(grant_admitted=True,revoked=rows[-1]['kind']=='stop',usage=ledger._usage(rows),pending_intents=sorted(keys('intent')-keys('receipt')),pending_post_intents=sorted(k for k in cps if ('/write/' in k or (kind=='reviewed-research' and '/dispatch/' in k)) and k.endswith('/intent') and k.removesuffix('/intent')+'/receipt' not in cps))
+        out.update(grant_admitted=True,revoked=rows[-1]['kind']=='stop',usage=ledger._usage(rows),pending_intents=sorted(keys('intent')-keys('receipt')),pending_post_intents=sorted(k for k in cps if ('/write/' in k or (kind=='reviewed-research' and '/dispatch/' in k) or (kind=='project-execution' and '/container/' in k)) and k.endswith('/intent') and k.removesuffix('/intent')+'/receipt' not in cps))
     # No readiness assertion from a partial observation. Unresolved handoffs may
     # have receipts, or may be genuinely unknown: the native host reconciles.
     if out['pending_intents'] or out['pending_post_intents'] or pending_roles or pending_caps:phase='recovery_required'
@@ -179,7 +191,7 @@ def invoke(registry,wid,action,*,approval,previous_owner_stopped=False):
     with rt.owner(registry):
         r=entry(registry,wid);root=r['root'];s,_,_,_,module=load_session(root);view=inspect(root)
         j.require(approval==r['session_sha256'],'REGISTRY_EXACT_SESSION_REQUIRED')
-        j.require(s['scope']['mode'] in ('supervisor-live','cwa-unified-live') and s.get('effect_mode','github-live')=='github-live','REGISTRY_LIVE_ONLY')
+        j.require(s['scope']['mode'] in ('supervisor-live','cwa-unified-live') and s.get('effect_mode','github-live') in ('github-live','local-project-live'),'REGISTRY_LIVE_ONLY')
         if action=='start':j.require(view['observed_phase']=='approval_required','REGISTRY_NOT_STARTABLE')
         else:j.require(view['grant_admitted'],'REGISTRY_NO_GRANT')
         if action=='advance':
@@ -187,7 +199,7 @@ def invoke(registry,wid,action,*,approval,previous_owner_stopped=False):
             # Terminal status is returned locally without touching provider.
             if view['observed_phase']=='completed' and view['revoked']:return view
         if action=='revoke' and view['revoked']:return view
-        if module in (adaptive,research):
+        if module in (adaptive,research,project_exec):
             j.require(action=='revoke','USE_COMMON_HOST')
             with rt.owner(Path(root)):
                 session,store,v=module.load(root)
