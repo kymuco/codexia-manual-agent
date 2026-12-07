@@ -20,6 +20,7 @@ from tools import dw85_standalone_driver_v1 as rt
 from tools import dw87d_live_smoke_cli_v1 as live
 
 REQUEST='codexia.dw92c.development-request.v1'
+PROJECT_REQUEST='codexia.dw92d.project-development-request.v2'
 PLAN='codexia.dw92c.admission-plan.v1'
 FIELDS={'schema','pack','purpose','repository','paths','edit_paths','execution','max_rounds','chats','transport'}
 TTL=1800
@@ -33,16 +34,20 @@ def normalize(request):
         chats={k:live.chat_id(v) for k,v in chats.items()};j.require(len(set(chats.values()))==2,'ADMISSION_CHAT_COLLISION')
         t=request['transport'];j.require(type(t) is dict and set(t)=={'auth_file'} and type(t['auth_file']) is str and Path(t['auth_file']).is_absolute(),'RESEARCH_NATIVE_ONLY')
         return dict(request,chats=chats,transport={'auth_file':str(reg.safe_path(t['auth_file']))})
-    j.require(type(request) is dict and request.get('schema')==REQUEST and request.get('pack') in ('reviewed-draft','adaptive-development'),'ADMISSION_REQUEST_FIELDS')
+    j.require(type(request) is dict and request.get('schema') in (REQUEST,PROJECT_REQUEST) and request.get('pack') in ('reviewed-draft','adaptive-development'),'ADMISSION_REQUEST_FIELDS')
     is_adaptive=request['pack']=='adaptive-development'
-    j.require(set(request)==(FIELDS|{'repair_steps'} if is_adaptive else FIELDS),'ADMISSION_REQUEST_FIELDS')
+    project=request['schema']==PROJECT_REQUEST
+    fields=FIELDS|({'repair_steps'} if is_adaptive else set())|({'repository_id','repository_private','project_sha256'} if project else set())
+    j.require(set(request)==fields,'ADMISSION_REQUEST_FIELDS')
+    if project:
+        j.require(type(request['repository_id']) is int and request['repository_id']>0 and type(request['repository_private']) is bool and j.hex64(request['project_sha256']),'PROJECT_REPOSITORY_POLICY')
     prep.text(request['purpose'],1600)
     name=request['repository'];j.require(type(name) is str and re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+',name) and '..' not in name,'ADMISSION_REPO')
     paths=request['paths'];edits=request['edit_paths']
-    j.require(type(paths) is list and 1<=len(paths)<=12 and all(type(x) is str and prep.repo.allowed_path(x)==x for x in paths) and len({x.casefold() for x in paths})==len(paths),'ADMISSION_PATHS')
-    j.require(type(edits) is list and len(edits)==1 and type(edits[0]) is str and edits[0] in paths,'ADMISSION_ONE_EDIT_PATH')
+    j.require(type(paths) is list and 1<=len(paths) and (project or len(paths)<=12) and all(type(x) is str and prep.repo.allowed_path(x)==x for x in paths) and len({x.casefold() for x in paths})==len(paths),'ADMISSION_PATHS')
+    j.require(type(edits) is list and 1<=len(edits) and (project or len(edits)==1) and all(type(x) is str and x in paths for x in edits) and len(set(edits))==len(edits),'ADMISSION_ONE_EDIT_PATH')
     # Keep independently selected tests and workflow outside editable scope.
-    j.require(edits[0].endswith('.py') and not any(x.startswith('.') for x in edits[0].split('/')),'ADMISSION_EDIT_PYTHON_ONLY')
+    if not project:j.require(edits[0].endswith('.py') and not any(x.startswith('.') for x in edits[0].split('/')),'ADMISSION_EDIT_PYTHON_ONLY')
     execution=ex.Profile.restore(request['execution'])
     if is_adaptive:
         steps=request['repair_steps'];allowed={(name,step) for name,items in execution.jobs for step in items}
@@ -51,12 +56,12 @@ def normalize(request):
     chats=request['chats'];j.require(type(chats) is dict and set(chats)==set(dev.MARKERS),'ADMISSION_CHAT_FIELDS')
     chats={k:live.chat_id(v) for k,v in chats.items()};j.require(len(set(chats.values()))==2,'ADMISSION_CHAT_COLLISION')
     t=request['transport'];j.require(type(t) is dict and set(t) in ({'supervisor_file','auth_file'},{'auth_file'}) and all(type(v) is str and Path(v).is_absolute() for v in t.values()),'ADMISSION_TRANSPORT')
-    j.require(not is_adaptive or set(t)=={'auth_file'},'ADAPTIVE_NATIVE_ONLY')
+    j.require(not (is_adaptive or project) or set(t)=={'auth_file'},'ADAPTIVE_NATIVE_ONLY')
     return dict(request,chats=chats,transport={k:str(reg.safe_path(v)) for k,v in t.items()})
 
 
 def catalog():
-    return {'admission':[{'pack':'reviewed-draft','version':'1.0.0','mode':'github-live','cognition_modes':['supervisor-live','cwa-unified-live'],'max_publications':1,'max_rounds':2,'editable_files':1,'effects_require_separate_start':True},{'pack':'adaptive-development','version':'2.0.0','mode':'github-live','cognition_modes':['cwa-unified-live'],'max_publications':2,'max_rounds':2,'editable_files':1,'effects_require_separate_start':True,'repair_steps_required':True},{'pack':'reviewed-research','version':'1.0.0','mode':'github-live','cognition_modes':['cwa-unified-live'],'repository':research.pinned.REPO,'max_rounds':2,'max_experiments':2,'max_model_steps':98304,'publication':False,'effects_require_separate_start':True}], 'existing_sessions_only':['native-smoke'], 'not_admitted':[]}
+    return {'admission':[{'pack':'reviewed-draft','version':'1.0.0','mode':'github-live','cognition_modes':['supervisor-live','cwa-unified-live'],'max_publications':1,'max_rounds':2,'editable_files':1,'effects_require_separate_start':True},{'pack':'adaptive-development','version':'2.0.0','mode':'github-live','cognition_modes':['cwa-unified-live'],'max_publications':2,'max_rounds':2,'editable_files':1,'effects_require_separate_start':True,'repair_steps_required':True},{'pack':'reviewed-research','version':'1.0.0','mode':'github-live','cognition_modes':['cwa-unified-live'],'repository':research.pinned.REPO,'max_rounds':2,'max_experiments':2,'max_model_steps':98304,'publication':False,'effects_require_separate_start':True}], 'existing_sessions_only':['native-smoke'], 'not_admitted':[], 'project_admission':{'schema':PROJECT_REQUEST,'private_repositories':'explicit operator authorization','max_replacements_per_proposal':8,'snapshot_bytes':prep.MAX_SNAPSHOT,'cognition_mode':'cwa-unified-live','legacy_requests_unchanged':True}}
 
 
 def pin(request,api):
@@ -66,7 +71,8 @@ def pin(request,api):
         return research.p.Profile.create(request['purpose'],request['predecessor_sha256'],research.ports.deployment_identity(full),request['max_rounds']),full
     prefix='repos/'+request['repository'];execution=ex.Profile.restore(request['execution'])
     def get(suffix):return api('GET',prefix+suffix,None)
-    repo=get('');j.require(type(repo) is dict and repo.get('full_name')==request['repository'] and type(repo.get('id')) is int and repo['id']>0 and repo.get('private') is False and repo.get('archived') is False and repo.get('default_branch')=='main','ADMISSION_PUBLIC_MAIN_REQUIRED')
+    repo=get('');j.require(type(repo) is dict and repo.get('full_name')==request['repository'] and type(repo.get('id')) is int and repo['id']>0 and repo.get('private') is request.get('repository_private',False) and repo.get('archived') is False and repo.get('default_branch')=='main','ADMISSION_PUBLIC_MAIN_REQUIRED')
+    if request['schema']==PROJECT_REQUEST:j.require(repo['id']==request['repository_id'],'PROJECT_REPOSITORY_ID_CHANGED')
     w=get('/actions/workflows/'+str(execution.workflow_id));path=w.get('path')
     j.require(w.get('id')==execution.workflow_id and w.get('state')=='active' and type(path) is str and re.fullmatch(r'\.github/workflows/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml',path),'ADMISSION_WORKFLOW')
     refs=get('/git/matching-refs/heads/main');j.require(type(refs) is list and len(refs)<=100,'ADMISSION_REFS')
@@ -79,7 +85,7 @@ def pin(request,api):
         k=x.get('path');j.require(type(k) is str and k not in rows and prep.hex40(x.get('sha')),'ADMISSION_TREE_ROW');rows[k]=x
     def blob(k):
         x=rows.get(k,{});j.require(x.get('mode')=='100644' and x.get('type')=='blob' and prep.hex40(x.get('sha')),'ADMISSION_FILE_MISSING_OR_UNSAFE:'+k);return x['sha']
-    git=prep.GitProfile(request['repository'],repo['id'],head,tree,tuple((k,blob(k)) for k in request['paths']),tuple(request['edit_paths']),path,blob(path))
+    git=prep.GitProfile(request['repository'],repo['id'],head,tree,tuple((k,blob(k)) for k in request['paths']),tuple(request['edit_paths']),path,blob(path),private=request.get('repository_private',False),project_sha256=request.get('project_sha256'))
     # Same profile and verification used by the accepted live development CLI.
     profile=dev.read_profile(dict(purpose=request['purpose'],git=git.manifest,execution=execution.manifest,max_rounds=request['max_rounds']),lambda method,endpoint,body: get(endpoint[len(prefix):]) if method=='GET' and body is None and endpoint.startswith(prefix) else j.require(False,'ADMISSION_GET_ONLY'))
     b=get('/git/blobs/'+git.workflow_blob)

@@ -52,10 +52,10 @@ def pr_projection(r):
 def validate_post(suffix,body):
     """Defense in depth, not a replacement for the host's per-effect grant."""
     if suffix=='/git/blobs':
-        check(set(body)=={'content','encoding'} and body['encoding']=='base64' and type(body['content']) is str and len(body['content'])<=p.MAX_FILE*2,'POST_BLOB_SCOPE')
+        check(set(body)=={'content','encoding'} and body['encoding']=='base64' and type(body['content']) is str and len(body['content'])<=p.MAX_PROJECT_FILE*2,'POST_BLOB_SCOPE')
         try:data=base64.b64decode(body['content'],validate=True)
         except (ValueError,TypeError):raise j.Blocked('POST_BLOB_SCOPE') from None
-        check(len(data)<=p.MAX_FILE,'POST_BLOB_SCOPE')
+        check(len(data)<=p.MAX_PROJECT_FILE,'POST_BLOB_SCOPE')
     elif suffix=='/git/trees':
         check(set(body)=={'base_tree','tree'} and p.hex40(body['base_tree']) and type(body['tree']) is list and 1<=len(body['tree'])<=12,'POST_TREE_SCOPE')
         for row in body['tree']:
@@ -101,7 +101,7 @@ class Port:
             except (TimeoutError,InterruptedError):
                 if i:raise j.Blocked('GET_TRANSIENT_EXHAUSTED') from None
     def identity(self,guard):
-        r=self.get('',guard);check(type(r['id']) is int and r['id']==self.git.repository_id and r['full_name']==self.git.repository and r['private'] is False,'REPO_CHANGED_OR_NOT_PUBLIC')
+        r=self.get('',guard);check(type(r['id']) is int and r['id']==self.git.repository_id and r['full_name']==self.git.repository and r['private'] is self.git.private,'REPO_CHANGED_OR_NOT_PUBLIC')
         w=self.get('/actions/workflows/'+str(self.execution.workflow_id),guard);check(w['id']==self.execution.workflow_id and w['path']==self.git.workflow_path and w['state']=='active','WORKFLOW_CHANGED')
     def head(self,branch,guard):
         rows=self.get('/git/matching-refs/heads/'+branch,guard);check(type(rows) is list and len(rows)<=100,'REF_ROWS');matches=[r for r in rows if r['ref']=='refs/heads/'+branch];check(len(matches)<=1,'REF_AMBIGUOUS')

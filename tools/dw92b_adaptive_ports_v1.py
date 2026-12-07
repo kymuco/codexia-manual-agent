@@ -32,10 +32,10 @@ def pr_projection(r):
 def validate_post(suffix,body):
     """Defense in depth, not a replacement for the host's per-effect grant."""
     if suffix=='/git/blobs':
-        check(set(body)=={'content','encoding'} and body['encoding']=='base64' and type(body['content']) is str and len(body['content'])<=p.MAX_FILE*2,'POST_BLOB_SCOPE')
+        check(set(body)=={'content','encoding'} and body['encoding']=='base64' and type(body['content']) is str and len(body['content'])<=p.MAX_PROJECT_FILE*2,'POST_BLOB_SCOPE')
         try:data=base64.b64decode(body['content'],validate=True)
         except (ValueError,TypeError):raise j.Blocked('POST_BLOB_SCOPE') from None
-        check(len(data)<=p.MAX_FILE,'POST_BLOB_SCOPE')
+        check(len(data)<=p.MAX_PROJECT_FILE,'POST_BLOB_SCOPE')
     elif suffix=='/git/trees':
         check(set(body)=={'base_tree','tree'} and p.hex40(body['base_tree']) and type(body['tree']) is list and 1<=len(body['tree'])<=12,'POST_TREE_SCOPE')
         for row in body['tree']:

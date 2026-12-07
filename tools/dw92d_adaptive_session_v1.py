@@ -17,13 +17,13 @@ def validate(s,store):
     j.require(type(s) is dict and set(s)==FIELDS and s['schema']==SCHEMA and s['session_sha256']==j.digest({k:v for k,v in s.items() if k!='session_sha256'}),'ADAPTIVE_SESSION_CHANGED')
     j.require(s['effect_mode']=='github-live' and s['scope']['mode']=='cwa-unified-live','ADAPTIVE_LIVE_ONLY')
     profile=p.Profile.restore(s['profile']);v=p.Provider(profile);cfg=s['config']
-    j.require(len(profile.git.edit_paths)==1 and profile.repair_steps,'ADAPTIVE_SESSION_SCOPE')
+    j.require(bool(profile.git.edit_paths) and (profile.git.project_sha256 is not None or len(profile.git.edit_paths)<=8) and profile.repair_steps,'ADAPTIVE_SESSION_SCOPE')
     j.require(cfg==host.config_for(store,v,s['work_id'],s['scope'],s['effect_mode'],budget=j.Budget(**cfg['budget']),created=cfg['created'],expires=cfg['expires']),'ADAPTIVE_SESSION_CONFIG_CHANGED')
     return v
 
 
 def create(root,profile,scope,*,now=None):
-    root=Path(root).resolve();j.require(not root.exists() and type(profile) is p.Profile and len(profile.git.edit_paths)==1 and profile.repair_steps,'ADAPTIVE_CREATE_SCOPE')
+    root=Path(root).resolve();j.require(not root.exists() and type(profile) is p.Profile and bool(profile.git.edit_paths) and (profile.git.project_sha256 is not None or len(profile.git.edit_paths)<=8) and profile.repair_steps,'ADAPTIVE_CREATE_SCOPE')
     host.native.validate_scope(scope);j.require(scope['mode']=='cwa-unified-live','ADAPTIVE_NATIVE_ONLY')
     now=int(time.time()) if now is None else now;root.mkdir(parents=True,exist_ok=False)
     store=SqliteWorkStore(root/'work.sqlite3');v=p.Provider(profile)

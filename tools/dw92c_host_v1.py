@@ -194,7 +194,7 @@ def main(argv=None):
     emit=lambda v:print(json.dumps(v,ensure_ascii=False),flush=True)
     if x.action=='arm':
         rec=r.entry(x.registry,x.work);s,*_=r.load_session(rec['root']);j.require(x.session_sha256==rec['session_sha256'],'HOST_EXACT_FRESH_APPROVAL')
-        print(json.dumps(s,ensure_ascii=False,indent=2),flush=True);print('WARNING: up to two bounded remote experiments on pinned DW89 infrastructure; review scope and budget.' if rec['kind']=='reviewed-research' else 'WARNING: candidate code can run in CI. Isolated public repository only; no merge. Review the scope before approval.',flush=True)
+        print(json.dumps(s,ensure_ascii=False,indent=2),flush=True);print('WARNING: up to two bounded remote experiments on pinned DW89 infrastructure; review scope and budget.' if rec['kind']=='reviewed-research' else 'WARNING: candidate code can run in CI. Draft branches only; no merge. Selected source is sent to the configured model. CI (including other triggered workflows) may run candidate code. Review repository identity, visibility, scope and CI credentials before approval.',flush=True)
         challenge='START '+x.session_sha256;j.require(input('Type '+challenge+': ').strip()==challenge,'START_DECLINED');emit(arm(x.registry,x.work,x.session_sha256))
     elif x.action=='status':emit(inspect(x.registry))
     elif x.action=='tick':emit(tick(x.registry,x.work,steps=x.steps))

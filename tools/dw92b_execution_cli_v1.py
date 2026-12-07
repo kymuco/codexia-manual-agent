@@ -93,7 +93,7 @@ def main(argv=None):
             challenge='REVOKE '+s['session_sha256'];j.require(input('Type '+challenge+': ').strip()==challenge,'REVOCATION_DECLINED');j.Journal(host.Host.ledger_path(store,s['work_id']),s['config']).stop('DEVELOPMENT_OPERATOR_REVOKED');emit(status(root));return
         approved=None
         if x.action=='start':
-            emit(s);print('WARNING: candidate code can run in CI, including push-triggered workflows. Use only an isolated public test repository with restricted CI credentials. No merge. Review source for secrets before approving.',flush=True)
+            emit(s);print('WARNING: candidate code can run in CI, including push-triggered workflows. Use a repository with restricted CI credentials. Private source may be sent to the configured model only with explicit operator approval. No merge. Review source for secrets before approving.',flush=True)
             challenge='START '+s['session_sha256'];j.require(input('Type '+challenge+': ').strip()==challenge,'START_DECLINED');approved=s['session_sha256']
         else:j.require(x.previous_owner_stopped,'CONFIRM_PREVIOUS_SENDER_AND_OBSERVER_STOPPED')
         t,latest=native.transport_for(store,s['scope'])
