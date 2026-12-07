@@ -70,6 +70,29 @@ class WorkerContinuationStore:
         task = _goal(task)
         self._ensure_schema()
         with self.registry._open() as db:
+            db.execute('BEGIN IMMEDIATE')
+            has_controller_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dw5_controller_turn_v1'"
+            ).fetchone()
+            controller = None
+            if has_controller_table:
+                controller = db.execute(
+                    'SELECT phase,controller_message_id FROM dw5_controller_turn_v1 WHERE project=? ORDER BY rowid DESC LIMIT 1',
+                    (project,),
+                ).fetchone()
+                if controller is not None and (controller['phase'] != 'ready' or controller['controller_message_id'] != controller_message_id):
+                    raise ValueError('Controller frontier changed or is active; no Worker grant')
+            if controller is None:
+                has_binding_table = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dw5_project_binding_v1'"
+                ).fetchone()
+                if has_binding_table:
+                    binding = db.execute(
+                        'SELECT phase,controller_message_id FROM dw5_project_binding_v1 WHERE project=?',
+                        (project,),
+                    ).fetchone()
+                    if binding is None or binding['phase'] != 'ready' or binding['controller_message_id'] != controller_message_id:
+                        raise ValueError('Controller frontier changed or is active; no Worker grant')
             prior = db.execute(
                 "SELECT phase FROM dw6_worker_continuation_v1 WHERE project=? "
                 "ORDER BY rowid DESC LIMIT 1", (project,),
@@ -120,8 +143,9 @@ class WorkerContinuationStore:
 
 
 def continuation_frontier(state: dict, registry) -> dict:
-    """An overlay on DW6 idle. No inferred task completion/continuation."""
-    if state.get("next_action") != "idle" or state.get("work_id") is not None:
+    """Block interpretation of an ambiguous Worker; arm only on idle."""
+    action = state.get("next_action")
+    if action not in {"idle", "interpret"}:
         return {}
     record = WorkerContinuationStore(registry).latest(state["project"])
     if record is None:
@@ -129,6 +153,10 @@ def continuation_frontier(state: dict, registry) -> dict:
     if record["phase"] in {"send_admitted", "worker_known"}:
         return {"next_action": "blocked_ambiguous_worker_send",
                 "worker_continuation_phase": record["phase"]}
+    if action == "interpret" and record["phase"] == "armed":
+        return {"next_action": "blocked_stale_worker_grant"}
+    if action != "idle" or state.get("work_id") is not None:
+        return {}
     if record["phase"] == "verified":
         # A verified Worker continuation only blocks reuse of its OWN
         # Controller grant. Once a later Controller turn has been verified,
@@ -149,8 +177,13 @@ def continuation_frontier(state: dict, registry) -> dict:
             "worker_task_sha256": record["task_sha256"]}
 
 
-def _frontier(*, state: dict, registry, client):
-    """Verify Controller's no_commands against the exact latest Worker bytes."""
+def _frontier(*, state: dict, registry, client,
+              store_path: str = ".codexia/controller-shell-work.sqlite3"):
+    """Verify an idle or explicitly human-rejected Worker frontier."""
+    if state.get("replan_work_id") is not None:
+        from tools.dw6_replan_v1 import verify_replan_send
+        return verify_replan_send(state=state, registry=registry,
+                                  client=client, store_path=store_path)
     from tools.dw_codexia_controller_command_v1 import _latest
     from tools.dw_codexia_controller_continue_v1 import ControllerTurnStore
     from codexia_manual_agent.workflow_runtime.chat_command_plan_v1 import (
@@ -167,16 +200,22 @@ def _frontier(*, state: dict, registry, client):
             or state["controller_phase"] != "ready"):
         raise ValueError("Worker continuation requires idle no_commands frontier")
     previous = ControllerTurnStore(registry).latest(state["project"])
-    if previous is None or previous["phase"] != "ready":
-        raise ValueError("no completed Controller continuation to authorize")
+    if previous is None:
+        expected_worker = binding.worker_message_id
+        expected_controller = binding.controller_message_id
+    elif previous["phase"] == "ready":
+        expected_worker = previous["worker_message_id"]
+        expected_controller = previous["controller_message_id"]
+    else:
+        raise ValueError("Controller continuation is not ready")
     worker = _latest(client, binding.worker_conversation)
     controller = _latest(client, binding.controller_conversation)
     if (worker.message_id != state["worker_message_id"]
-            or worker.message_id != previous["worker_message_id"]
+            or worker.message_id != expected_worker
             or controller.message_id != state["controller_message_id"]
-            or controller.message_id != previous["controller_message_id"]):
+            or controller.message_id != expected_controller):
         raise ValueError("Worker/Controller frontier changed; no send")
-    source = ChatCommandSource(
+    source = ChatCommandSource.for_controller_observation(
         project=binding.project, repo=binding.repo, workspace=binding.workspace,
         conversation_id=binding.worker_conversation,
         source_message_id=worker.message_id,
@@ -246,11 +285,15 @@ def _prompt(*, binding, record) -> str:
 
 
 def continue_worker(*, state: dict, registry, client,
-                    model: str = "gpt-6", effort: str = "high") -> dict:
+                    model: str = "gpt-6", effort: str = "high",
+                    supervisor_file: str | None = None,
+                    auth_file: str | None = None,
+                    store_path: str = ".codexia/controller-shell-work.sqlite3") -> dict:
     """Admit send BEFORE CWA call; ambiguities require manual reconciliation."""
     if state.get("next_action") != "continue_worker":
         raise ValueError("no authorized Worker continuation at this frontier")
-    binding, worker, controller = _frontier(state=state, registry=registry, client=client)
+    binding, worker, controller = _frontier(state=state, registry=registry,
+                                                    client=client, store_path=store_path)
     store = WorkerContinuationStore(registry)
     record = store.latest(binding.project)
     if (record is None or record["phase"] != "armed"
@@ -261,12 +304,31 @@ def continue_worker(*, state: dict, registry, client,
             or record["task_sha256"] != _sha(record["task"])):
         raise ValueError("Worker continuation grant is missing or stale")
     prompt = _prompt(binding=binding, record=record)
-    # Critical durable no-replay boundary before an external model send.
-    store.transition(project=binding.project,
-                     controller_message_id=controller.message_id,
-                     from_phase="armed", to_phase="send_admitted")
-    response = client.send(prompt, conversation=binding.worker_conversation,
-                           model=model, reasoning_effort=effort, temporary=False)
+    # Critical durable no-replay boundary remains the EXISTING DW6 SQLite row.
+    if supervisor_file is not None:
+        if not auth_file:
+            raise ValueError("DW6 Supervisor requires the explicit CWA auth-file")
+        from tools.dw6_supervised_send_v1 import prepared_supervised_turn
+        with prepared_supervised_turn(
+            supervisor_file=supervisor_file, auth_file=auth_file, client=client,
+            chat_id=binding.worker_conversation, expected_baseline=worker.message_id,
+            prompt=prompt, model=model, effort=effort,
+            registry_directory=registry.database.parent, role="worker",
+        ) as prepared:
+            store.transition(project=binding.project,
+                             controller_message_id=controller.message_id,
+                             from_phase="armed", to_phase="send_admitted")
+            response = prepared.bind_fence(
+                role="worker", registry=registry.database, project=binding.project,
+                controller_id=controller.message_id, worker_id=worker.message_id,
+                worker_sha256=_sha(worker.text),
+            ).execute(client).as_cwa_result()
+    else:
+        store.transition(project=binding.project,
+                         controller_message_id=controller.message_id,
+                         from_phase="armed", to_phase="send_admitted")
+        response = client.send(prompt, conversation=binding.worker_conversation,
+                               model=model, reasoning_effort=effort, temporary=False)
     identity = getattr(response, "conversation", None)
     cid = getattr(identity, "conversation_id", None)
     mid = getattr(identity, "message_id", None)

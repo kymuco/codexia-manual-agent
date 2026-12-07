@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import sqlite3
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -144,7 +145,7 @@ def test_overlay_idle_requires_exact_armed_grant(tmp_path):
     assert out["worker_task_sha256"] == wc._sha("Continue R1d.1 audit only")
     state = {**idle(), "worker_message_id": "w2"}
     assert wc.continuation_frontier(state, reg)["next_action"] == "blocked_stale_worker_grant"
-    assert wc.continuation_frontier({**idle(), "next_action": "interpret"}, reg) == {}
+    assert wc.continuation_frontier({**idle(), "next_action": "interpret"}, reg)["next_action"] == "blocked_stale_worker_grant"
 
 
 def test_overlay_ambiguous_and_verified_fail_closed(tmp_path):
@@ -159,6 +160,85 @@ def test_overlay_ambiguous_and_verified_fail_closed(tmp_path):
     store.transition(project="player-intelligence", controller_message_id="c1",
                      from_phase="worker_known", to_phase="verified", result_id="w2")
     assert wc.continuation_frontier(idle(), reg)["next_action"] == "blocked_worker_frontier_not_advanced"
+
+
+@pytest.mark.parametrize('phase', ['armed', 'send_admitted', 'worker_known'])
+def test_probe_blocks_interpret_when_worker_result_is_ambiguous(tmp_path, monkeypatch, phase):
+    from tools import dw6_governed_work_loop_v1 as loop
+    from tools import dw_codexia_controller_command_v1 as commands
+    from tools import dw_codexia_controller_continue_v1 as controller_store
+    reg, store = setup(tmp_path)
+    reg.binding.worker_message_id = 'w1'
+    reg.binding.controller_message_id = 'c1'
+    reg.binding.phase = 'ready'
+    arm(store)
+    if phase != 'armed':
+        store.transition(project='player-intelligence', controller_message_id='c1',
+                         from_phase='armed', to_phase='send_admitted')
+    if phase == 'worker_known':
+        store.transition(project='player-intelligence', controller_message_id='c1',
+                         from_phase='send_admitted', to_phase='worker_known', result_id='w2')
+    worker = SimpleNamespace(message_id='w2', text='new response')
+    controller = SimpleNamespace(message_id='c1', text=json.dumps({
+        'schema_version': 1, 'source_sha256': 'a' * 64,
+        'decision': 'no_commands', 'steps': [], 'reason': 'test',
+    }))
+    monkeypatch.setattr(commands, '_latest', lambda client, cid: worker if cid == 'worker-id' else controller)
+    monkeypatch.setattr(controller_store, 'ControllerTurnStore', lambda registry: SimpleNamespace(latest=lambda project: None))
+    state = loop.probe(project='player-intelligence', registry=reg, client=object(),
+                       store_path=str(tmp_path / 'missing-work.sqlite'))
+    assert state['next_action'] == ('blocked_stale_worker_grant' if phase == 'armed' else 'blocked_ambiguous_worker_send')
+    if phase != 'armed':
+        assert state['worker_continuation_phase'] == phase
+
+
+def test_verified_worker_does_not_block_interpretation(tmp_path):
+    reg, store = setup(tmp_path)
+    arm(store)
+    store.transition(project='player-intelligence', controller_message_id='c1', from_phase='armed', to_phase='send_admitted')
+    store.transition(project='player-intelligence', controller_message_id='c1', from_phase='send_admitted', to_phase='worker_known', result_id='w2')
+    store.transition(project='player-intelligence', controller_message_id='c1', from_phase='worker_known', to_phase='verified', result_id='w2')
+    assert wc.continuation_frontier({**idle(), 'next_action': 'interpret', 'worker_message_id': 'w2', 'worker_advanced': True}, reg) == {}
+
+
+def test_advance_rechecks_ambiguous_worker_before_interpret(tmp_path):
+    from tools import dw6_governed_work_loop_v1 as loop
+    reg, store = setup(tmp_path)
+    arm(store)
+    store.transition(project='player-intelligence', controller_message_id='c1', from_phase='armed', to_phase='send_admitted')
+    state = {**idle(), 'next_action': 'interpret', 'worker_message_id': 'w2', 'worker_advanced': True}
+    with pytest.raises(ValueError, match='Worker send'):
+        loop.advance(state=state, registry=reg, client=object(), store_path='unused',
+                     requested='interpret', model='gpt-6', reasoning_effort='high', reason='test')
+
+
+@pytest.mark.parametrize('phase', ['send_admitted', 'worker_known'])
+def test_process_restart_blocks_interpret_of_unverified_worker(tmp_path, phase):
+    reg, store = setup(tmp_path)
+    arm(store)
+    child = r'''
+import contextlib, os, sqlite3, sys
+from tools.dw6_worker_continuation_v1 import WorkerContinuationStore
+class Registry:
+    @contextlib.contextmanager
+    def _open(self):
+        db = sqlite3.connect(sys.argv[1]); db.row_factory = sqlite3.Row
+        try:
+            with db: yield db
+        finally: db.close()
+s = WorkerContinuationStore(Registry())
+s.transition(project='player-intelligence', controller_message_id='c1', from_phase='armed', to_phase='send_admitted')
+if sys.argv[2] == 'worker_known':
+    s.transition(project='player-intelligence', controller_message_id='c1', from_phase='send_admitted', to_phase='worker_known', result_id='w2')
+os._exit(73)
+'''
+    proc = subprocess.run([sys.executable, '-B', '-c', child, str(reg.path), phase],
+                          capture_output=True, timeout=10)
+    assert proc.returncode == 73
+    state = {**idle(), 'next_action': 'interpret', 'worker_message_id': 'w2', 'worker_advanced': True}
+    result = wc.continuation_frontier(state, reg)
+    assert result['next_action'] == 'blocked_ambiguous_worker_send'
+    assert result['worker_continuation_phase'] == phase
 
 
 

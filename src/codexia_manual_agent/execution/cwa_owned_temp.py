@@ -204,6 +204,7 @@ def run_owned_attempt(
         env["TEMP"] = str(target)
         env["TMP"] = str(target)
         env["TMPDIR"] = str(target)
+        env["CODEXIA_OWNED_ATTEMPT_TEMP"] = str(target)
         process = None
         assigned = False
         watchdog = None

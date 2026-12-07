@@ -129,6 +129,7 @@ class SimpleWorkEvent:
     conversation_id: str | None
     worker_mode: WorkerMode | None
     created_at: str
+    message_id: str | None = None
 
 
 class SimpleWorkStore:
@@ -202,10 +203,19 @@ class SimpleWorkStore:
                     text TEXT NOT NULL,
                     conversation_id TEXT,
                     worker_mode TEXT,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    message_id TEXT
                 )
                 """
             )
+            event_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(simple_work_events_v1)")
+            }
+            if "message_id" not in event_columns:
+                connection.execute(
+                    "ALTER TABLE simple_work_events_v1 ADD COLUMN message_id TEXT"
+                )
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS simple_work_artifacts_v1 (
@@ -521,6 +531,7 @@ class SimpleWorkStore:
         text: str,
         conversation_id: str | None = None,
         worker_mode: WorkerMode | None = None,
+        message_id: str | None = None,
     ) -> None:
         value = text.strip()
         if not value:
@@ -529,8 +540,8 @@ class SimpleWorkStore:
             connection.execute(
                 """
                 INSERT INTO simple_work_events_v1 (
-                    work_id, actor, text, conversation_id, worker_mode, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    work_id, actor, text, conversation_id, worker_mode, created_at, message_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     work_id,
@@ -539,8 +550,102 @@ class SimpleWorkStore:
                     conversation_id,
                     None if worker_mode is None else worker_mode.value,
                     _now(),
+                    message_id,
                 ),
             )
+
+    def claim_persistent_worker_dispatch(
+        self, session: SimpleWorkSession, prompt: str
+    ) -> bool:
+        """Persist one dispatch intent before the provider can be called.
+
+        A restarted or competing runner cannot turn this intent into permission
+        to send again. The transaction also rejects stale session snapshots.
+        """
+        if not prompt.strip():
+            raise ValueError("dispatch prompt must be non-empty")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT status, worker_mode, worker_conversation_id, "
+                "next_worker_message, worker_turns FROM simple_work_v1 WHERE work_id=?",
+                (session.work_id,),
+            ).fetchone()
+            tail = connection.execute(
+                "SELECT actor FROM simple_work_events_v1 WHERE work_id=? "
+                "ORDER BY event_id DESC LIMIT 1",
+                (session.work_id,),
+            ).fetchone()
+            recorded_turns = connection.execute(
+                "SELECT COUNT(*) FROM simple_work_events_v1 "
+                "WHERE work_id=? AND actor='worker'",
+                (session.work_id,),
+            ).fetchone()[0]
+            if (
+                row is None
+                or row["status"] != SimpleWorkStatus.READY.value
+                or row["worker_mode"] != WorkerMode.PERSISTENT.value
+                or row["worker_conversation_id"] != session.worker_conversation_id
+                or row["next_worker_message"] != session.next_worker_message
+                or row["worker_turns"] != session.worker_turns
+                or recorded_turns != session.worker_turns
+                # A worker result or artifact tail means a previous dispatch has
+                # advanced beyond this stale session, even before session.save().
+                or (tail is not None and tail["actor"] not in {
+                    "codexia", "worker_dispatch_not_sent"
+                })
+            ):
+                return False
+            connection.execute(
+                "INSERT INTO simple_work_events_v1 "
+                "(work_id, actor, text, conversation_id, worker_mode, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (session.work_id, "worker_dispatch_started", prompt.strip(),
+                 session.worker_conversation_id, WorkerMode.PERSISTENT.value, _now()),
+            )
+            connection.execute(
+                "UPDATE simple_work_v1 SET status=?, updated_at=? WHERE work_id=?",
+                (SimpleWorkStatus.RECONCILE_REQUIRED.value, _now(), session.work_id),
+            )
+            return True
+
+    def release_unsubmitted_worker_dispatch(self, session: SimpleWorkSession) -> bool:
+        """Release only a still-current intent after proven preflight rejection."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT status, worker_mode, worker_conversation_id, "
+                "next_worker_message, worker_turns FROM simple_work_v1 WHERE work_id=?",
+                (session.work_id,),
+            ).fetchone()
+            tail = connection.execute(
+                "SELECT actor FROM simple_work_events_v1 WHERE work_id=? "
+                "ORDER BY event_id DESC LIMIT 1",
+                (session.work_id,),
+            ).fetchone()
+            if (
+                row is None
+                or row["status"] != SimpleWorkStatus.RECONCILE_REQUIRED.value
+                or row["worker_mode"] != WorkerMode.PERSISTENT.value
+                or row["worker_conversation_id"] != session.worker_conversation_id
+                or row["next_worker_message"] != session.next_worker_message
+                or row["worker_turns"] != session.worker_turns
+                or tail is None
+                or tail["actor"] != "worker_dispatch_started"
+            ):
+                return False
+            connection.execute(
+                "INSERT INTO simple_work_events_v1 "
+                "(work_id, actor, text, conversation_id, worker_mode, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (session.work_id, "worker_dispatch_not_sent", "canonical preflight rejected dispatch",
+                 session.worker_conversation_id, WorkerMode.PERSISTENT.value, _now()),
+            )
+            connection.execute(
+                "UPDATE simple_work_v1 SET status=?, updated_at=? WHERE work_id=?",
+                (SimpleWorkStatus.READY.value, _now(), session.work_id),
+            )
+            return True
 
     def save_artifact(
         self,
@@ -649,6 +754,7 @@ class SimpleWorkStore:
                     else WorkerMode(row["worker_mode"])
                 ),
                 created_at=row["created_at"],
+                message_id=row["message_id"],
             )
             for row in rows
         )

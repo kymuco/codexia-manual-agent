@@ -1,0 +1,23 @@
+# DW8.4.1 — Explicit host composition
+
+Status: implementation and targeted regression; Windows acceptance pending.
+
+## Scope
+
+DW8.3 established individual capability and cognition adapters. This change is the first composition slice, not a deployed delegated research Pack. `ComposedWorkHost` uses the existing `StandaloneWorkSurface.start` and `advance(max_steps=1)` and the existing exact Work chronology. It adds no store, generic semantic interpreter, scheduler, grant issuer, or mutation path. `CapabilityRoute` selects a capability by exact binding digest and operation; `CognitionRoute` selects a role by exact binding digest. The selected port must match the configured concrete host/port identity. The Pack distribution and workflow must match the durable pin before route selection. No wildcard route. Explicit factories are trusted host code; they must not perform external effects or mutate Work during selection. A factory may return None, meaning the required independent authorization or material is not available. A route is not a grant.
+
+One Work owner is required. The caller selects and checks the exact snapshot, uses a one-step native progression, and returns on durable yield, terminal state, quiescence, missing route, missing authority, an already-admitted unresolved handoff, or the finite step bound (1..64). `steps_used` measures native progression calls, not model tokens, remote effects, or costs. Host-side reason strings are ephemeral observations, not new Work states. Existing handoffs never invoke route factories or dispatch again; recovery remains an explicit existing adapter operation. No polling sleeps or background execution. A production Pack and caller must impose pacing and cumulative budgets on repeated observation Needs. Concurrent owners are not supported; the snapshot checks are not a multi-owner lock.
+
+## Acceptance
+
+- Test-only Pack proposes a dispatch Need, then an observation Need bound to the exact canonical dispatch Outcome, then an artifact Need bound to the terminal successful observation. Real SQLite WorkStore, StandaloneWorkSurface, CapabilityHostBridge, all three DW8.3C ports. Fake GitHub only.
+- First drive stops before handoff without an independently approved exact DispatchGrant. A new drive after approval runs through the remaining three ports; one POST, one artifact download. No manual admission of intermediate Needs. Final fixture intentionally quiescent: no production domain verifier, ArtifactRef admission, or WorkCompletion.
+- Terminal failed run does not acquire artifact. Ambiguous POST remains pending; reopening the Work cannot redispatch. Incorrect route, wrong host, changed Pack and missing authority stop before a new handoff.
+- Cognition route uses native RoleCognitionProgressionService with fake asynchronous port. Existing request handoff returns recovery_required without repeating the model call. Native Attention and WorkCompletion yield unchanged.
+- DW8.3C.4 live evidence: failed private run 46153091391 preserved at revision 10; public run 46156050970 succeeded, artifact 15267309667, SHA-256 d33022f80071c441c749dd00b5e689ed8825e651752010aa19c5b3ba7da85b5e, ArtifactRef 377bf9e2-c502-5152-b136-912c9ae58a48, revision 12 -> 14 -> 14, no replay during verify. These are prior acceptance facts from operator output, not new grants or proof of this integration.
+
+## Remaining work
+
+DW8.4.2: implement the versioned delegated research Pack with persistent Worker and Controller roles and exact Work-bound host authority/budget reservations; integrate existing port-specific grants instead of widening them. Context material must bind exact historical results. Add explicit recovery selection with existing port-specific recovery methods and artifact admission before domain verification. No general shell fallback. Use typed, bounded worker proposals and deterministic admission; natural cognition remains natural. Completion through existing CompletionCriterion and WorkCompletionAdmissionService only. DW8.5 exercises interruptions and budgets; DW8.6 is new real bounded Adaptive Reservoir work. Do not claim full product autonomy until those pass.
+
+Known limitations: single-owner design, no unified authority ledger, no automatic recovery or polling policy in this slice; long-lived SQLite connection lifetime technical debt remains, observed in DW8.3C.4.3 Windows fixture. No changes to Gen2 Core, SV2 or DW2. Full historical suite not executed; targeted 499 tests passed in Linux with restored prior patches and hotfixes. No external sends, repository writes or experiment dispatches in these tests.

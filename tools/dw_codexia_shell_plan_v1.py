@@ -189,6 +189,9 @@ def _review(store, work_id):
 def _answer(store, work_id, action):
     if action not in {"approve", "reject"}:
         raise ValueError("unknown human review action")
+    if action == "approve":
+        from tools.dw6_step_scope_v1 import require_step_isolation
+        require_step_isolation(_decision(store, work_id).plan)
     status = _status(store, work_id)
     if status["yield"]["kind"] != "attention":
         raise ValueError("not at the exact human AttentionNeed frontier")
@@ -234,6 +237,8 @@ def _assert_frontier(client, decision):
 
 
 def _run(store, work_id, client):
+    from tools.dw6_step_scope_v1 import require_step_isolation
+    require_step_isolation(_decision(store, work_id).plan)
     status = _approved(store, work_id)
     decision = _decision(store, work_id)
     _assert_frontier(client, decision)
@@ -371,7 +376,13 @@ def _result_message(decision, caps, work_id):
     return value
 
 
-def _post(store, work_id, client, model):
+def _post(store, work_id, client, model, *, supervisor_file=None,
+          auth_file=None, reasoning_effort="high"):
+    from contextlib import nullcontext
+
+    # Capture the Work head before review/readback so a concurrent change
+    # cannot silently widen this POST authorization.
+    before = store.snapshot(work_id)
     decision = _decision(store, work_id)
     _approved(store, work_id)
     caps = _caps(store, work_id)
@@ -391,25 +402,51 @@ def _post(store, work_id, client, model):
     )
     if input(f"Type POST {digest[:12]}: ").strip() != f"POST {digest[:12]}":
         raise ValueError("upload to ChatGPT declined")
-    before = store.snapshot(work_id)
-    event = WorkEvent.create(
-        work_id=work_id, sequence=before.revision + 1,
-        previous_event_digest=before.last_event_digest,
-        kind=_POST_HANDOFF, payload={
-            "conversation_id": decision.source.conversation_id,
-            "source_message_id": decision.source.source_message_id,
-            "text_sha256": digest,
-        },
-    )
-    store.append(work_id, expected_revision=before.revision, event=event)
-    response = client.send(
-        message, conversation=decision.source.conversation_id, model=model
-    )
+    if supervisor_file is not None:
+        if not auth_file:
+            raise ValueError("supervised result POST requires explicit CWA auth-file")
+        from tools.dw6_supervised_send_v1 import prepared_supervised_turn
+        context = prepared_supervised_turn(
+            supervisor_file=supervisor_file, auth_file=auth_file, client=client,
+            chat_id=decision.source.conversation_id,
+            expected_baseline=decision.source.source_message_id,
+            prompt=message, model=model, effort=reasoning_effort,
+            registry_directory=Path(store.path).resolve().parent,
+            role="result_post",
+        )
+    else:
+        context = nullcontext(None)
+    # Prepare is read-only with respect to Work. The existing handoff is
+    # appended exactly once, before either transport can send.
+    with context as prepared:
+        _assert_frontier(client, decision)
+        event = WorkEvent.create(
+            work_id=work_id, sequence=before.revision + 1,
+            previous_event_digest=before.last_event_digest,
+            kind=_POST_HANDOFF, payload={
+                "conversation_id": decision.source.conversation_id,
+                "source_message_id": decision.source.source_message_id,
+                "text_sha256": digest,
+            },
+        )
+        admitted = store.append(work_id, expected_revision=before.revision, event=event)
+        if (admitted.revision != event.sequence
+                or admitted.last_event_digest != event.event_digest):
+            raise ValueError("Work handoff is not exact head; NEVER repost")
+        if prepared is not None:
+            response = prepared.bind_post_fence(
+                store_path=store.path, work_id=work_id, handoff=event,
+            ).execute(client).as_cwa_result()
+        else:
+            response = client.send(
+                message, conversation=decision.source.conversation_id, model=model
+            )
     identity = getattr(response, "conversation", None)
     if (
         identity is None
         or identity.conversation_id != decision.source.conversation_id
-        or not identity.message_id or not response.text
+        or not identity.message_id or identity.message_id == decision.source.source_message_id
+        or not response.text
     ):
         raise ValueError("CWA returned ambiguous result; NEVER automatically repost")
     observed = _latest(client, decision.source.conversation_id)
@@ -417,7 +454,8 @@ def _post(store, work_id, client, model):
         observed.message_id != identity.message_id or observed.text != response.text
     ):
         raise ValueError("canonical readback differs; NEVER repost")
-    after = store.snapshot(work_id)
+    # Receipt may only extend the exact admitted handoff; never rebase.
+    after = admitted
     receipt = WorkEvent.create(
         work_id=work_id, sequence=after.revision + 1,
         previous_event_digest=after.last_event_digest,
@@ -428,7 +466,9 @@ def _post(store, work_id, client, model):
             "text_sha256": digest,
         },
     )
-    store.append(work_id, expected_revision=after.revision, event=receipt)
+    recorded = store.append(work_id, expected_revision=after.revision, event=receipt)
+    if recorded.revision != receipt.sequence or recorded.last_event_digest != receipt.event_digest:
+        raise ValueError("receipt is not exact Work head; inspect existing Work; NEVER repost")
     return {
         "status": "SAME_WORKER_CHAT_READBACK_VERIFIED",
         "work_id": work_id,
@@ -458,6 +498,8 @@ def main(argv=None):
             selected.add_argument("--auth-file", required=True)
         if name == "post":
             selected.add_argument("--model", default="gpt-6-instant")
+            selected.add_argument("--supervisor-file")
+            selected.add_argument("--reasoning-effort", choices=("medium", "high"), default="high")
     args = parser.parse_args(argv)
     try:
         if args.action == "capture":
@@ -473,7 +515,9 @@ def main(argv=None):
             result = _run(store, args.work_id, _client(args.auth_file))
         elif args.action == "post":
             result = _post(
-                store, args.work_id, _client(args.auth_file), args.model
+                store, args.work_id, _client(args.auth_file), args.model,
+                supervisor_file=args.supervisor_file, auth_file=args.auth_file,
+                reasoning_effort=args.reasoning_effort,
             )
         elif args.action == "inspect":
             _decision(store, args.work_id)

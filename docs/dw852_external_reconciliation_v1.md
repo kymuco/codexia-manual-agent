@@ -1,0 +1,13 @@
+# DW8.5.2 — External reconciliation
+
+The existing DW8.5.1 frontier/authority checks are inherited. The new adapter reconstructs the same child grants and scopes, reuses the existing recover methods, and only enables external readback for explicitly supplied trusted host read transports. The previous receipt-only adapter is unchanged.
+
+* Publication: complete `draft_pr_created` legacy receipt with all acknowledged writes and exact readback of the PR, compare and branch. Partial receipts remain blocked.
+* Repair: completed receipt or complete `blocked_ambiguous` acknowledged ledger, checked by the existing repair hotfix. The original receipt is preserved.
+* Dispatch: durable exact admission and ACK containing run ID, then exact run identity readback. Missing ACK never triggers discovery or replay. DistinctDispatchPort remains the required subclass.
+* Cognition: exact existing ledger reservation and verified completed Supervisor journal plus canonical readback of the bound conversation. No Supervisor loading or sending during recovery. Existing receipts take precedence.
+* CI/run observation and artifact: receipt-only; no remote downloads or new observations during reconciliation. Local preparation/report handoffs remain unsupported.
+
+Each reconciliation invocation allows at most 16 repository GET calls or 3 conversation history reads (10, 40, 80). These are per invocation limits, not a new durable budget. No retries are performed by this adapter. Supplied factories and underlying clients must be trusted, read-only in implementation, and bounded in time; the wrapper checks the method and repository, while the existing port constructs exact endpoint identities. No external access is enabled by default for an omitted route. A new invocation may reread after an unresolved failure, but cannot reissue an external effect. Recovery after expiry/revoke is permitted for existing admission only. `ReconcilingDriver` counts recovery as one step and will not progress a revoked/expired goal. Ordinary execution ports are separate from `read_apis` and `history_client`. One trusted owner must ensure the previous sender/observer is quiescent before invoking recovery. No cross-process ownership lock is introduced here.
+
+Tests: real UnifiedAuthority, SQLite WorkStore and existing recovery ports, fake GitHub and Supervisor. Includes complete acknowledgement, missing ACK, wrong run attempt, incomplete publication, no read on local receipt, verified journal, wrong history, missing journal, bounded read wrappers. The simulated receipt removal models a crash before receipt persistence; not a real Windows kill. Live integrated transport wiring and standalone lifecycle are still pending.

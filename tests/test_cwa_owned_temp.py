@@ -270,6 +270,45 @@ def test_owned_launcher_runs_real_dw6_cli_help_without_send(tmp_path):
     assert list(root.iterdir()) == []
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
+def test_dw6_owned_switch_reexecutes_and_fails_closed_without_auth(tmp_path):
+    import subprocess
+
+    root = tmp_path / "owned-root"
+    root.mkdir()
+    repo = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "tools.dw6_governed_work_loop_v1",
+            "advance",
+            "--project",
+            "isolated",
+            "--auth-file",
+            str(tmp_path / "missing-auth"),
+            "--registry",
+            str(tmp_path / "registry.sqlite"),
+            "--store",
+            str(tmp_path / "work.sqlite"),
+            "--supervisor-file",
+            "unused",
+            "--continue-worker",
+            "--owned-temp-root",
+            str(root),
+            "--owned-timeout",
+            "15",
+        ],
+        cwd=repo,
+        text=True,
+        capture_output=True,
+        timeout=25,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "DW6 STOPPED" in result.stderr
+    assert list(root.iterdir()) == []
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
@@ -314,8 +353,108 @@ def test_owned_launcher_timeout_never_replays_command(tmp_path):
     assert list(root.iterdir()) == []
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
+def test_crash_during_dw6_preparation_removes_contained_prompt(tmp_path):
+    root = tmp_path / "owned-root"
+    root.mkdir()
+    registry = tmp_path / "registry"
+    registry.mkdir()
+    auth = tmp_path / "auth"
+    auth.write_text("{}")
+    report = tmp_path / "report"
+    script = """
+import os,sys
+from pathlib import Path
+from types import SimpleNamespace
+from tools import dw6_supervised_send_v1 as s
+def preflight(args):
+ Path(sys.argv[3]).write_text(args.prompt_file)
+ return {'conversation_id':args.chat_id,'baseline_assistant_id':'old','prompt_sha256':s._sha('synthetic')}
+s._supervisor_from_file=lambda _:SimpleNamespace(DISPATCH_ACK_PROTOCOL=1,dispatch_identity=lambda *a,**k:None,preflight=preflight)
+with s.prepared_supervised_turn(supervisor_file='unused',auth_file=sys.argv[2],client=object(),chat_id='chat',expected_baseline='old',prompt='synthetic',model='gpt-6',effort='high',registry_directory=sys.argv[1],role='worker'):
+ os._exit(23)
+"""
+    result = run_owned_attempt(
+        [sys.executable, "-B", "-c", script, str(registry), str(auth), str(report)],
+        cwd=Path(__file__).resolve().parents[1],
+        temp_root=root,
+        timeout=15,
+    )
+    assert result.exit_code == 23
+    assert Path(report.read_text()).parent.parent.parent == root
+    assert list(root.iterdir()) == []
+    assert not list(registry.glob("dw6_payload_*"))
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")
+def test_launcher_crash_cleans_dw6_prompt_after_stopping_worker(tmp_path):
+    import subprocess
+    import time
+
+    root = tmp_path / "owned-root"
+    root.mkdir()
+    registry = tmp_path / "registry"
+    registry.mkdir()
+    auth = tmp_path / "auth"
+    auth.write_text("{}")
+    report = tmp_path / "report"
+    worker = """
+import sys,time
+from pathlib import Path
+from types import SimpleNamespace
+from tools import dw6_supervised_send_v1 as s
+def preflight(args):
+ Path(sys.argv[3]).write_text(args.prompt_file)
+ return {'conversation_id':args.chat_id,'baseline_assistant_id':'old','prompt_sha256':s._sha('synthetic')}
+s._supervisor_from_file=lambda _:SimpleNamespace(DISPATCH_ACK_PROTOCOL=1,dispatch_identity=lambda *a,**k:None,preflight=preflight)
+with s.prepared_supervised_turn(supervisor_file='unused',auth_file=sys.argv[2],client=object(),chat_id='chat',expected_baseline='old',prompt='synthetic',model='gpt-6',effort='high',registry_directory=sys.argv[1],role='worker'):
+ time.sleep(30)
+"""
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "codexia_manual_agent.execution.cwa_owned_run",
+            "--temp-root",
+            str(root),
+            "--cwd",
+            str(Path(__file__).resolve().parents[1]),
+            "--timeout",
+            "40",
+            "--",
+            sys.executable,
+            "-B",
+            "-c",
+            worker,
+            str(registry),
+            str(auth),
+            str(report),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while (
+            not report.exists() and time.monotonic() < deadline and proc.poll() is None
+        ):
+            time.sleep(0.05)
+        assert report.exists()
+        prompt = Path(report.read_text())
+        assert prompt.exists()
+        proc.kill()
+        proc.wait(timeout=10)
+        deadline = time.monotonic() + 10
+        while list(root.iterdir()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not prompt.exists()
+        assert list(root.iterdir()) == []
+        assert not list(registry.glob("dw6_payload_*"))
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Job Object only")

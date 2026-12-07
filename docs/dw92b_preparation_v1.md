@@ -1,0 +1,38 @@
+# DW9.2B.3a — Reviewed candidate preparation v1
+
+Status: offline integration package. Not a live activation, merge, publication, CI acceptance, experiment or a proof of general autonomous development.
+
+## Ownership and scope
+
+- Keep the accepted 847-file baseline byte-identical. This version adds a Pack and adapters around existing Gen2 WorkStore, RoleRun, CapabilityNeed, EvidenceAdmission, CompletionAdmission and ComposedWorkHost. No new Core state, scheduler, Program coordinator or per-turn WorkStore.
+- `dw92b_preparation_ports_v1.py`: trusted read-only GitHub source port, generic exact-replacement compiler adapted from DW9.1, and direct reuse of DW8.9 short-protocol compiler and replay/scorer.
+- `dw92b_preparation_pack_v1.py`: separate pinned preparation Pack, two distinct candidate rounds maximum; same lifecycle for research and development. `dw92b_preparation_host_v1.py`: reuses native host drive, request/grant reconstruction, receipt protocol, reservation checks, budget/authority and existing recovery. Pack-specific binding and admission overrides are necessary because the previous host uses its v1 Pack as a fixed module dependency. This is not a new autonomous runner.
+- The development objective is a **reviewed prepared patch candidate**, never an assertion that all domain requirements are satisfied. The research objective is a **reviewed prepared exploratory protocol**, never a completed investigation. The immutable Work objective explicitly excludes publication/CI or execution respectively.
+
+## Repository profile and source preparation
+
+`GitProfile(repository, repository_id, commit, tree, files, edit_paths, workflow_path, workflow_blob)` fixes a numeric repository ID, exact commit and tree, selected `(path, Git blob SHA-1)` pairs, editable subset, and workflow path/blob. The caller is a trusted operator; neither a model nor the Work can expand the profile. Up to 12 explicit UTF-8, LF-only regular blob files; each <= 16,000 bytes and canonical snapshot <= 32,000 bytes. Existing conservative repository path allowlist remains in use. This is not an inventory of all repository content.
+
+`GhRead(profile)` uses `gh api` GET only (no shell, no arbitrary endpoint). `snapshot(profile, GhRead(profile), guard=...)` checks repository identity, commit/tree, non-truncated tree, selected regular-file and workflow blob pins and actual selected blob bytes. Timeout/interrupt can cause one further guarded GET; other failures stop. No arbitrary shell, POST/PATCH, merge, workflow dispatch or model call. The workflow pin is verified against the trusted tree response, not by downloading workflow content or independently reconstructing a Git commit/tree object. GitHub GETs are preparation outside canonical Work and require explicit caller authorization; the saved snapshot is then pinned into the Pack. The injected read adapter and local host are trusted. The code does not implement DLP, access token isolation, concurrent filesystem attack protection, or a sandbox. Inspect selected source for secrets before any external cognition.
+
+`compile_patch(profile,snapshot,proposal)` accepts exact scoped replacements with unique preimages, verifies Python AST syntax without executing code, generates Git blob IDs and SHA-256 for exact candidate bytes, and sets publication/CI/delivery flags false. It does not carry PracticeLens-specific protected AST or regression-test invariants: those must be separate domain policies before real project publication. The generic compiler cannot attest semantic correctness or that tests are adequate. `verify_patch` recompiles exactly.
+
+## Research
+
+`compile_protocol(predecessor_sha256,cycle,proposal)` calls `dw89_short_protocol_v1.compile_proposal` with trusted predecessor/cycle pins. Existing geometry, frozen source, model-step budget, gates and limits remain unchanged. `verify_protocol` recompiles exactly. This is one existing scientific domain adapter, not a generic experiment DSL.
+
+`score_trace(plan,trace,online)` verifies the exact grid, replays the existing selector via `dw89_short_runner_v1.verify_online` and computes metrics/gates via `dw89_short_protocol_v1.score`. `verify_score` recomputes the same receipt. This is an offline adapter, not yet a route in the preparation Pack. It requires the original trace and online records; a correct score does not establish external run provenance, authentic generator use or scientific validity. Do not treat a synthetic test trace as a new scientific observation. No experiment dispatch/collection here.
+
+## Canonical composition
+
+`Profile.create(kind,purpose,basis,max_rounds=2)` freezes either the verified snapshot or `{predecessor_sha256,cycle}`. The new provider binds the exact manifest, instructions, capability contracts and policy to a versioned Pack. `Plan -> Critique -> compile-candidate -> Interpret -> Review -> seal-candidate -> CompletionClaim -> WorkCompletion`. Only the final exact reviewed candidate is accepted by the criterion; earlier compiled but rejected observations remain historical evidence. A rejected or invalid proposal can lead to a new round. A byte-identical patch or schedule-identical protocol (even if prose changes) cannot count as a new candidate. One format repair per stage, bounded by parent budget. The model echoes a host-provided response binding. Bad binding fails closed rather than triggers a repair. No authority from model prose.
+
+The trusted Host recomputes the semantic frontier, exact capability parameters and local observation before recording a receipt; evidence is admitted only after checking the saved exact receipt. Criterion reconstructs the complete trace from the seal and supplied capability projections (same trusted-host attestation pattern as DW9.2B.1). The host uses native per-turn ledgers, exact chat anchors and parent reservations. Reopening resumes the same Work; receipt recovery does not re-send. Unknown send/receipt remains blocked. Completion and Attention revoke the parent grant; attention is a boundary, not implicit permission to resume with new scope. The maximum budget is 16 sends, 3 dispatches, 3 steps, <=2 cycles and <=8 repairs. No live CLI in this package; no real ChatGPT/GitHub/experiment call in acceptance.
+
+## Acceptance
+
+New suite `tests/test_dw92b_preparation.py`: 29 tests, executed in separate offline groups. Six canonical preparation trajectories (two domains, critique rejection, deterministic invalid proposal, review continuation, format correction); rejection and repeated candidate do not complete; native and capability receipt recovery, unknown send no replay, wrong binding rejected. Source identity, workflow, regular blob, byte hashes, exact patch, read retry/guard, GET allowlist and scientific scorer/online replay are checked. The scorer fixture exercises the real selector on synthetic samples and yields a negative assessment; it is not a real experiment. The previous 847 files are verified against the DW9.2B.2 baseline and patch manifests. No full repository regression or Windows execution in this build environment; install and run targeted regression on Windows.
+
+## Remaining DW9.2B.3
+
+Publication/CI and remote dispatch must become separate guarded capabilities in a subsequent version, with exact domain policy, independent workflow identity, trusted artifact provenance, intent/receipt per write, no replay of unknown writes, no implicit merge. The existing DW9.1 and DW8.9 live mechanisms are still historical; do not route them as whole independent programs. Integrate scoring into the canonical work via content-addressed trace evidence before declaring completed research. No automatic Supervisor-only receipt repair or public live useful Work in this package.

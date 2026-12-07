@@ -176,7 +176,10 @@ def probe(*, project: str, registry, client, store_path: str) -> dict:
         worker_advanced=advanced, controller_decision=decision,
         work=work, review_response=response,
     )
-    if result["next_action"] == "idle":
+    if result["next_action"] in {"rejected", "blocked_worker_frontier_moved"}:
+        from tools.dw6_replan_v1 import replan_frontier
+        result.update(replan_frontier(result, registry, store_path))
+    if result["next_action"] in {"idle", "interpret"}:
         from tools.dw6_worker_continuation_v1 import continuation_frontier
         result.update(continuation_frontier(result, registry))
     return result
@@ -184,7 +187,8 @@ def probe(*, project: str, registry, client, store_path: str) -> dict:
 
 def advance(*, state: dict, registry, client, store_path: str,
             requested: str | None, model: str, reasoning_effort: str,
-            reason: str | None) -> dict:
+            reason: str | None, supervisor_file: str | None = None,
+            auth_file: str | None = None) -> dict:
     """Apply exactly one permitted DW5 transition; never silently authorize."""
     action = state["next_action"]
     work_id = state["work_id"]
@@ -222,21 +226,31 @@ def advance(*, state: dict, registry, client, store_path: str,
     if requested == "execute":
         return shell._run(SqliteWorkStore(store_path), work_id, client)
     if requested == "post":
-        return shell._post(SqliteWorkStore(store_path), work_id, client, model)
+        return shell._post(SqliteWorkStore(store_path), work_id, client, model,
+                           supervisor_file=supervisor_file, auth_file=auth_file,
+                           reasoning_effort=reasoning_effort)
     if requested == "interpret":
+        from tools.dw6_worker_continuation_v1 import continuation_frontier
+        worker_guard = continuation_frontier(state, registry).get("next_action", "")
+        if worker_guard.startswith("blocked_"):
+            raise ValueError("ambiguous or stale Worker send; reconcile before Controller interpretation")
         return continue_controller(
             registry=registry, client=client, project=project,
             reason=reason or "New worker assistant reply after a verified prior handoff; interpret only current requested commands. No execution authority.",
             model=model, effort=reasoning_effort,
+            supervisor_file=supervisor_file, auth_file=auth_file,
         )
     if requested == "continue_worker":
         from tools.dw6_worker_continuation_v1 import continue_worker
         return continue_worker(state=state, registry=registry, client=client,
-                               model=model, effort=reasoning_effort)
+                               model=model, effort=reasoning_effort,
+                               supervisor_file=supervisor_file, auth_file=auth_file,
+                               store_path=store_path)
     raise ValueError(f"unsupported DW6 transition: {action}")
 
 
 def main(argv=None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("status", "advance"))
     parser.add_argument("--project", required=True)
@@ -246,14 +260,56 @@ def main(argv=None) -> int:
     parser.add_argument("--model", default="gpt-6")
     parser.add_argument("--reasoning-effort", default="high", choices=("medium", "high"))
     parser.add_argument("--reason")
+    parser.add_argument("--supervisor-file", default=None,
+                        help="opt-in governed one-shot transport; DW6 fence remains authoritative")
+    parser.add_argument("--owned-temp-root", default=None,
+                        help="private existing directory for the contained supervised attempt")
+    parser.add_argument("--owned-timeout", type=float, default=None,
+                        help="overall contained attempt timeout in seconds")
     flags = parser.add_mutually_exclusive_group()
     for name in ("approve", "reject", "execute", "post", "interpret", "continue_worker"):
         flags.add_argument(f"--{name.replace('_', '-')}", action="store_true")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
     requested = next((name for name in ("approve", "reject", "execute", "post", "interpret", "continue_worker")
                       if getattr(args, name)), None)
     if args.action == "status" and requested is not None:
         parser.error("status is read-only and accepts no action flags")
+    if (args.owned_temp_root is None) != (args.owned_timeout is None):
+        parser.error("--owned-temp-root and --owned-timeout must be supplied together")
+    if args.owned_temp_root is not None:
+        if (args.action != "advance" or requested not in ("interpret", "continue_worker", "post")
+                or not args.supervisor_file):
+            parser.error("owned launch requires a supervised interpret, continue-worker or post advance")
+        # Strip only the wrapper switches; the child executes the unmodified
+        # DW6 admission and send logic exactly once.
+        child_args = []
+        i = 0
+        while i < len(raw_argv):
+            token = raw_argv[i]
+            if token in ("--owned-temp-root", "--owned-timeout"):
+                i += 2
+            elif token.startswith(("--owned-temp-root=", "--owned-timeout=")):
+                i += 1
+            else:
+                child_args.append(token)
+                i += 1
+        try:
+            from codexia_manual_agent.execution.cwa_owned_temp import run_owned_attempt
+            result = run_owned_attempt(
+                [sys.executable, "-B", "-m", "tools.dw6_governed_work_loop_v1", *child_args],
+                cwd=Path.cwd(), temp_root=args.owned_temp_root,
+                timeout=args.owned_timeout, inherit_stdio=True,
+            )
+            if result.timed_out:
+                print("DW6 TIMED OUT: inspect existing admission; do not retry", file=sys.stderr)
+                return 124
+            return result.exit_code
+        except (KeyboardInterrupt, EOFError):
+            print("DW6 INTERRUPTED: inspect existing admission; do not retry", file=sys.stderr)
+            return 130
+        except Exception:
+            print("DW6 OWNED LAUNCH FAILED: inspect existing admission; do not retry", file=sys.stderr)
+            return 125
     try:
         from tools.dw_codexia_controller_command_v1 import _client
         from tools.dw_codexia_project_bootstrap_v1 import DW5ProjectRegistry
@@ -266,7 +322,8 @@ def main(argv=None) -> int:
             state=state, registry=registry, client=client,
             store_path=args.store, requested=requested,
             model=args.model, reasoning_effort=args.reasoning_effort,
-            reason=args.reason,
+            reason=args.reason, supervisor_file=args.supervisor_file,
+            auth_file=args.auth_file,
         )
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0

@@ -97,6 +97,15 @@ A new Worker continuation still requires a separate, explicit human task,
 exact Worker/Controller identity and confirmation. This change does not grant
 automatic sends or weaken the single-use database key.
 
+When the Worker has advanced but its continuation is still `send_admitted` or
+`worker_known`, DW6 blocks Controller interpretation rather than treating the
+visible response as a verified result. An `armed` grant whose frontier moved is
+also blocked. Controller admission checks the latest Worker grant under a
+SQLite write transaction; Worker grant creation checks the Controller frontier
+under the same database serialization boundary. These checks apply to updated
+writers using this registry and do not establish a fence against older running
+processes or external writers which bypass the checks.
+
 ## Readback identity consistency (2026-10-30 stabilization)
 
 The durable `result_worker_message_id` is first recorded when a send returns

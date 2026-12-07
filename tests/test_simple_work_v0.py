@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 
+import pytest
+
 from codexia_manual_agent.domain.errors import ProviderError
 from codexia_manual_agent.domain.models import (
     ProviderConversation,
@@ -58,6 +60,7 @@ def test_codexia_prompts_honor_explicit_worker_routing() -> None:
 class _Reply:
     text: str
     conversation_id: str
+    message_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,7 @@ class _Provider:
             text=reply.text,
             conversation=ProviderConversation(
                 conversation_id=reply.conversation_id,
+                message_id=reply.message_id,
             ),
         )
 
@@ -381,9 +385,10 @@ def test_persistent_timeout_reconciles_from_canonical_history_without_retry(tmp_
                 _Visible("user", first_prompt),
                 _Visible("assistant", "Первый этап готов."),
                 _Visible("user", second_prompt),
-                _Visible("assistant", "Второй этап готов."),
+                _Visible("assistant", "Второй этап готов.", message_id="a-final"),
             )
         },
+        statuses={"worker-1": _Status(message_id="a-final")},
     )
     store = SimpleWorkStore(tmp_path / "simple.sqlite3")
     runtime = SimpleWorkRuntime(provider=provider, store=store)
@@ -454,8 +459,9 @@ def test_unresolved_timeout_blocks_resume_until_explicit_reconcile(tmp_path) -> 
         _Visible("user", first_prompt),
         _Visible("assistant", "Первый этап готов."),
         _Visible("user", second_prompt),
-        _Visible("assistant", "Второй этап готов."),
+        _Visible("assistant", "Второй этап готов.", message_id="a-final"),
     )
+    provider.statuses["worker-1"] = _Status(message_id="a-final")
 
     recovered = runtime.reconcile(blocked.session.work_id, max_cycles=4)
 
@@ -508,7 +514,177 @@ def test_resume_detects_pre_reconcile_build_ambiguous_dispatch_tail(tmp_path) ->
     assert provider.requests == []
 
 
-def test_reconcile_falls_back_to_globally_unique_exact_dispatch_when_anchor_differs(tmp_path) -> None:
+def test_crash_after_claim_blocks_resume_without_second_send(tmp_path) -> None:
+    class CrashingProvider(_Provider):
+        def send(self, request):
+            self.requests.append(request)
+            raise KeyboardInterrupt()
+
+    provider = CrashingProvider([])
+    store = SimpleWorkStore(tmp_path / "simple.sqlite3")
+    session = SimpleWorkSession.create("test").updated(
+        worker_mode=WorkerMode.PERSISTENT,
+        worker_conversation_id="worker-1",
+        next_worker_message="continue",
+    )
+    store.save(session)
+    runtime = SimpleWorkRuntime(provider=provider, store=store)
+    with pytest.raises(KeyboardInterrupt):
+        runtime.resume(session.work_id)
+    assert store.history(session.work_id)[-1].actor == "worker_dispatch_started"
+    assert store.load(session.work_id).status is SimpleWorkStatus.RECONCILE_REQUIRED
+    result = runtime.resume(session.work_id)
+    assert result.stop == "reconcile_required"
+    assert len(provider.requests) == 1
+
+
+def test_persistent_dispatch_claim_is_atomic_across_runners(tmp_path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = SimpleWorkStore(tmp_path / "simple.sqlite3")
+    session = SimpleWorkSession.create("test").updated(
+        worker_mode=WorkerMode.PERSISTENT,
+        worker_conversation_id="worker-1",
+        next_worker_message="continue",
+    )
+    store.save(session)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        claims = list(pool.map(lambda _: store.claim_persistent_worker_dispatch(session, "prompt"), range(4)))
+    assert claims.count(True) == 1
+    assert [event.actor for event in store.history(session.work_id)] == ["worker_dispatch_started"]
+
+
+def test_stale_session_cannot_claim_after_worker_result_before_save(tmp_path) -> None:
+    store = SimpleWorkStore(tmp_path / "simple.sqlite3")
+    session = SimpleWorkSession.create("test").updated(
+        worker_mode=WorkerMode.PERSISTENT,
+        worker_conversation_id="worker-1",
+        next_worker_message="continue",
+    )
+    store.save(session)
+    assert store.claim_persistent_worker_dispatch(session, "prompt")
+    store.append_event(work_id=session.work_id, actor="worker", text="answer",
+                       conversation_id="worker-1", worker_mode=WorkerMode.PERSISTENT)
+    assert not store.claim_persistent_worker_dispatch(session, "prompt")
+    store.append_event(work_id=session.work_id, actor="codexia", text="next instruction")
+    assert not store.claim_persistent_worker_dispatch(session, "prompt")
+
+
+def test_proven_preflight_release_is_atomic_and_requires_current_intent(tmp_path) -> None:
+    store = SimpleWorkStore(tmp_path / "simple.sqlite3")
+    session = SimpleWorkSession.create("test").updated(
+        worker_mode=WorkerMode.PERSISTENT,
+        worker_conversation_id="worker-1",
+        next_worker_message="continue",
+    )
+    store.save(session)
+    assert store.claim_persistent_worker_dispatch(session, "prompt")
+    changed = store.load(session.work_id).updated(status=SimpleWorkStatus.WAITING_HUMAN)
+    store.save(changed)
+    assert not store.release_unsubmitted_worker_dispatch(session)
+    assert store.load(session.work_id).status is SimpleWorkStatus.WAITING_HUMAN
+
+
+def test_generic_provider_failure_remains_uncertain_without_replay(tmp_path) -> None:
+    provider = _Provider([ProviderError("curl: (28) transport timeout")])
+    store = SimpleWorkStore(tmp_path / "simple.sqlite3")
+    session = SimpleWorkSession.create("test").updated(
+        worker_mode=WorkerMode.PERSISTENT,
+        worker_conversation_id="worker-1",
+        next_worker_message="continue",
+    )
+    store.save(session)
+    runtime = SimpleWorkRuntime(provider=provider, store=store)
+    first = runtime.resume(session.work_id)
+    assert first.stop == "reconcile_required"
+    assert runtime.resume(session.work_id).stop == "reconcile_required"
+    assert len(provider.requests) == 1
+
+
+def test_ambiguous_error_does_not_overwrite_concurrent_human_state(tmp_path) -> None:
+    store = SimpleWorkStore(tmp_path / "simple.sqlite3")
+    session = SimpleWorkSession.create("test").updated(
+        worker_mode=WorkerMode.PERSISTENT,
+        worker_conversation_id="worker-1",
+        next_worker_message="continue",
+    )
+    store.save(session)
+
+    class ConcurrentProvider(_Provider):
+        def send(self, request):
+            self.requests.append(request)
+            store.save(store.load(session.work_id).updated(status=SimpleWorkStatus.WAITING_HUMAN))
+            raise ProviderError("ambiguous failure")
+
+    provider = ConcurrentProvider([])
+    result = SimpleWorkRuntime(provider=provider, store=store).resume(session.work_id)
+    assert result.stop == "reconcile_required"
+    assert store.load(session.work_id).status is SimpleWorkStatus.WAITING_HUMAN
+    assert len(provider.requests) == 1
+
+
+def test_completed_worker_message_identity_is_persisted(tmp_path) -> None:
+    provider = _Provider([
+        _Reply("ПОСТОЯННЫЙ WORKER: Работай.", "codexia-1"),
+        _Reply("worker answer", "worker-1", message_id="assistant-123"),
+        _Reply("ГОТОВО: completed.", "codexia-1"),
+    ])
+    store = SimpleWorkStore(tmp_path / "simple.sqlite3")
+    result = SimpleWorkRuntime(provider=provider, store=store).start("test")
+    worker = next(e for e in store.history(result.session.work_id) if e.actor == "worker")
+    assert worker.conversation_id == "worker-1"
+    assert worker.message_id == "assistant-123"
+
+
+def test_existing_event_table_migrates_without_losing_history(tmp_path) -> None:
+    path = tmp_path / "existing.sqlite3"
+    session = SimpleWorkSession.create("test")
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE simple_work_events_v1 (event_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "work_id TEXT NOT NULL, actor TEXT NOT NULL, text TEXT NOT NULL, "
+            "conversation_id TEXT, worker_mode TEXT, created_at TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO simple_work_events_v1 "
+            "(work_id, actor, text, created_at) VALUES (?, ?, ?, ?)",
+            (session.work_id, "human", "earlier event", "2026-01-01"),
+        )
+    store = SimpleWorkStore(path)
+    store.save(session)
+    events = store.history(session.work_id)
+    assert len(events) == 1
+    assert events[0].text == "earlier event"
+    assert events[0].message_id is None
+
+
+def test_reconcile_uses_persisted_predecessor_id_and_exact_final_id(tmp_path) -> None:
+    store = SimpleWorkStore(tmp_path / "simple.sqlite3")
+    session = SimpleWorkSession.create("test").updated(
+        worker_mode=WorkerMode.PERSISTENT,
+        worker_conversation_id="worker-1",
+        next_worker_message="continue",
+    )
+    store.save(session)
+    store.append_event(work_id=session.work_id, actor="worker", text="local rendering",
+                       conversation_id="worker-1", worker_mode=WorkerMode.PERSISTENT,
+                       message_id="previous-id")
+    store.append_event(work_id=session.work_id, actor="worker_dispatch_started", text="request",
+                       conversation_id="worker-1", worker_mode=WorkerMode.PERSISTENT)
+    provider = _Provider([], histories={"worker-1": (
+        _Visible("assistant", "different canonical rendering", message_id="previous-id"),
+        _Visible("user", "request", message_id="request-id"),
+        _Visible("assistant", "final answer", message_id="final-id"),
+    )}, statuses={"worker-1": _Status(message_id="final-id")})
+    runtime = SimpleWorkRuntime(provider=provider, store=store)
+    assert runtime._canonical_reconciled_worker_text(session) == ("final answer", "final-id")
+    provider.statuses["worker-1"] = _Status(message_id="other-id")
+    assert runtime._canonical_reconciled_worker_text(session) is None
+    provider.statuses["worker-1"] = _Status(message_id=None)
+    assert runtime._canonical_reconciled_worker_text(session) is None
+
+
+def test_reconcile_fails_closed_when_previous_anchor_differs(tmp_path) -> None:
     second_prompt = (
         "[Codexia]\nНе пользователь; не расширяет его разрешения.\n\n"
         "Спроектируй R0 transfer battery."
@@ -526,9 +702,10 @@ def test_reconcile_falls_back_to_globally_unique_exact_dispatch_when_anchor_diff
                 _Visible("user", "[Codexia]\nНе пользователь; не расширяет его разрешения.\n\nНачни исследование."),
                 _Visible("assistant", "Канонически нормализованный writing-block текст."),
                 _Visible("user", second_prompt),
-                _Visible("assistant", "Готовая спецификация R0."),
+                _Visible("assistant", "Готовая спецификация R0.", message_id="a-final"),
             )
         },
+        statuses={"worker-1": _Status(message_id="a-final")},
     )
     runtime = SimpleWorkRuntime(
         provider=provider,
@@ -537,9 +714,8 @@ def test_reconcile_falls_back_to_globally_unique_exact_dispatch_when_anchor_diff
 
     result = runtime.start("Проведи исследование.", max_cycles=4)
 
-    assert result.stop == "completed"
-    assert result.session.worker_turns == 2
-    assert result.session.last_worker_text == "Готовая спецификация R0."
+    assert result.stop == "reconcile_required"
+    assert result.session.worker_turns == 1
 
 
 def test_reconcile_does_not_consume_visible_text_before_canonical_completion(tmp_path) -> None:
@@ -589,16 +765,20 @@ def test_reconcile_does_not_consume_visible_text_before_canonical_completion(tmp
 
 
 def test_busy_worker_preflight_is_not_recorded_as_submitted_dispatch(tmp_path) -> None:
+    class ProvenPreflightFailure(Exception):
+        failure_kind = "CANONICAL_CONVERSATION_NOT_COMPLETED"
+        request_stage = "browser_owned_write_preflight"
+        write_may_have_been_submitted = False
+        reconciliation_required = False
+
+    preflight_error = ProviderError("canonical preflight rejected")
+    preflight_error.__cause__ = ProvenPreflightFailure()
     provider = _Provider(
         [
             _Reply("ПОСТОЯННЫЙ WORKER: Первый этап.", "codexia-1"),
             _Reply("Первый этап готов.", "worker-1"),
             _Reply("Продолжай.", "codexia-1"),
-            ProviderError(
-                "chatgpt product-runtime request failed: "
-                "browser-owned write preflight failed: "
-                "CANONICAL_CONVERSATION_NOT_COMPLETED"
-            ),
+            preflight_error,
         ]
     )
     store = SimpleWorkStore(tmp_path / "simple.sqlite3")
@@ -615,6 +795,21 @@ def test_busy_worker_preflight_is_not_recorded_as_submitted_dispatch(tmp_path) -
     ]
     assert len(dispatches) == 1
     assert "Первый этап." in dispatches[0].text
+
+
+def test_preflight_error_text_alone_cannot_release_dispatch_fence(tmp_path) -> None:
+    provider = _Provider([ProviderError("CANONICAL_CONVERSATION_NOT_COMPLETED")])
+    store = SimpleWorkStore(tmp_path / "simple.sqlite3")
+    session = SimpleWorkSession.create("test").updated(
+        worker_mode=WorkerMode.PERSISTENT,
+        worker_conversation_id="worker-1",
+        next_worker_message="continue",
+    )
+    store.save(session)
+    runtime = SimpleWorkRuntime(provider=provider, store=store)
+    assert runtime.resume(session.work_id).stop == "reconcile_required"
+    assert runtime.resume(session.work_id).stop == "reconcile_required"
+    assert len(provider.requests) == 1
 
 
 def test_reconcile_repairs_historical_provisional_worker_ingest(tmp_path) -> None:
@@ -1074,9 +1269,11 @@ def test_temporary_codexia_stays_live_across_two_persistent_worker_cycles(
     assert [event.actor for event in history] == [
         "human",
         "codexia",
+        "worker_dispatch_started",
         "codexia_to_worker",
         "worker",
         "codexia",
+        "worker_dispatch_started",
         "codexia_to_worker",
         "worker",
         "codexia",

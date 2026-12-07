@@ -68,6 +68,22 @@ class WebAdapterContractTests(unittest.TestCase):
         self.assertEqual(message.role, "assistant")
         self.assertEqual(message.text, "ok")
 
+    def test_direct_http_surface_and_stalled_stream_recovery_are_available(self) -> None:
+        from chatgpt_web_adapter import BrowserlessHTTPClient
+
+        parameters = inspect.signature(BrowserlessHTTPClient.send).parameters
+        for parameter in ("prompt", "conversation", "on_token", "on_event"):
+            self.assertIn(parameter, parameters)
+        self.assertTrue(callable(BrowserlessHTTPClient.get_status))
+        self.assertTrue(callable(BrowserlessHTTPClient.get_messages))
+        self.assertTrue(callable(BrowserlessHTTPClient._start_stalled_stream_reconciler))
+
+    def test_legacy_product_assembly_default_remains_browser_owned(self) -> None:
+        from chatgpt_web_adapter import assemble_product_runtime
+
+        transport = inspect.signature(assemble_product_runtime).parameters["transport"]
+        self.assertEqual(transport.default, "browser-owned")
+
 
 if __name__ == "__main__":
     unittest.main()

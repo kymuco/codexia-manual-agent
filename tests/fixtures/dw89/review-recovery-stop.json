@@ -1,0 +1,2452 @@
+{
+  "schema": "codexia.dw88.result-review-recovery.v1",
+  "session_sha256": "0a8462423c50d2f46b0ce2b41f4d75dc3f42c4367858487775f2f3c4a64a3db6",
+  "program_sha256": "166f2e63bdb92119cb1e0eba0e36aa85965c441c4f6d65330a56fd61dca3d8df",
+  "repair_sha256": "0fd53729d0fbacf035cbb471a21604c6b73f4a52c2f0195db3ce04490d6a9a66",
+  "reason": "research_reviewed",
+  "error": null,
+  "result": {
+    "repair": {
+      "blocked_stop_sha256": "ee551573b316257887867bfaa655f6db7c2da30219097e847a05d5a0784bf3e4",
+      "execution_authorized": false,
+      "original_response_sha256": "a17a8e7d1e430f54055c1442bf15426c3f963877f8e3f5496b93f3c1dc1a031a",
+      "original_response_text": "<CodeBlock language=\"json\" editable={false}>\n{\n  \"request_sha256\": \"0f823a431c0e09831787526bfaf0843fe830f17ae3110592f447ba238ab5162f\",\n  \"assessment\": \"hypothesis_pass\",\n  \"decision\": \"propose_next\",\n  \"rationale\": \"Все заявленные критерии выполнены в представленных результатах. Target recall=1.0, negative FPR=0.0 в обоих расписаниях. Target steady MAE: 0.08943 против low 0.16592 (снижение 46.1%) и 0.09526 против 0.16115 (40.9%); adaptive равен high. Улучшение наблюдается у всех трёх seed в обоих расписаниях. Negative steady MAE совпадает с low. Все transition MAE укладываются в предел 1.1×low, хотя переходы input→target имеют заметные временные потери относительно high. Все 9 границ проходят проверку восстановления на +192 и +256 для 3/3 seed. Устойчивое восстановление занимает 0–192 отсчёта. Результат поддерживает составную гипотезу в пределах заданного синтетического протокола, но не доказывает причинную универсальность метода.\",\n  \"limitations\": \"Scientific validity не подтверждена независимо. Всего три seed; расписания используют парные seed, а перекрывающиеся окна создают зависимые решения. Идеальные steady recall/FPR не означают мгновенного распознавания: при input→target восстановление иногда занимает 192 отсчёта. Adaptive представляет выбор выходов двух непрерывно обучаемых моделей, а не обучение переключаемого резервуара. Синусоидальный генератор, фиксированные уровни шума и ограниченный набор переходов не подтверждают переносимость. Нет holdout, доказательства реальной причинной устойчивости, разрешения на публикацию или завершение работы.\",\n  \"next_hypothesis\": \"Задержка распознавания является основным ограничителем качества при коротких целевых сегментах. При неизменных порогах, окне 128, stride 64 и двух фиксированных alpha сокращение длительности target-сегментов до 256–384 отсчётов уменьшит преимущество adaptive над fixed-low и может нарушить обязательный порог MAE ratio <=0.8, несмотря на высокую точность классификации после установления режима. Проверяемое предсказание: потери будут особенно выражены при переходах input→target, где уже наблюдалось восстановление за 128–192 отсчёта. Это исключительно предложение следующей гипотезы; никакие новые эксперименты не разрешены.\"\n}\n</CodeBlock>",
+      "proposal": {
+        "assessment": "hypothesis_pass",
+        "decision": "propose_next",
+        "limitations": "Scientific validity не подтверждена независимо. Всего три seed; расписания используют парные seed, а перекрывающиеся окна создают зависимые решения. Идеальные steady recall/FPR не означают мгновенного распознавания: при input→target восстановление иногда занимает 192 отсчёта. Adaptive представляет выбор выходов двух непрерывно обучаемых моделей, а не обучение переключаемого резервуара. Синусоидальный генератор, фиксированные уровни шума и ограниченный набор переходов не подтверждают переносимость. Нет holdout, доказательства реальной причинной устойчивости, разрешения на публикацию или завершение работы.",
+        "next_hypothesis": "Задержка распознавания является основным ограничителем качества при коротких целевых сегментах. При неизменных порогах, окне 128, stride 64 и двух фиксированных alpha сокращение длительности target-сегментов до 256–384 отсчётов уменьшит преимущество adaptive над fixed-low и может нарушить обязательный порог MAE ratio <=0.8, несмотря на высокую точность классификации после установления режима. Проверяемое предсказание: потери будут особенно выражены при переходах input→target, где уже наблюдалось восстановление за 128–192 отсчёта. Это исключительно предложение следующей гипотезы; никакие новые эксперименты не разрешены.",
+        "rationale": "Все заявленные критерии выполнены в представленных результатах. Target recall=1.0, negative FPR=0.0 в обоих расписаниях. Target steady MAE: 0.08943 против low 0.16592 (снижение 46.1%) и 0.09526 против 0.16115 (40.9%); adaptive равен high. Улучшение наблюдается у всех трёх seed в обоих расписаниях. Negative steady MAE совпадает с low. Все transition MAE укладываются в предел 1.1×low, хотя переходы input→target имеют заметные временные потери относительно high. Все 9 границ проходят проверку восстановления на +192 и +256 для 3/3 seed. Устойчивое восстановление занимает 0–192 отсчёта. Результат поддерживает составную гипотезу в пределах заданного синтетического протокола, но не доказывает причинную универсальность метода.",
+        "request_sha256": "0f823a431c0e09831787526bfaf0843fe830f17ae3110592f447ba238ab5162f"
+      },
+      "protocol_sha256": "18d73069b7d79c0b0c640457571fe1b1abf91c4b0a7c01bae5d851dd271cdd28",
+      "repair": {
+        "after": "strict JSON object",
+        "before": "CodeBlock",
+        "kind": "presentation-envelope-only",
+        "semantic_changes": 0
+      },
+      "repair_sha256": "0fd53729d0fbacf035cbb471a21604c6b73f4a52c2f0195db3ce04490d6a9a66",
+      "request": {
+        "admission_sha256": "e4cb0fc929a70026ab7a522cc4a5d69525bab29756d3106084c360b26ef2913a",
+        "archive_sha256": "70d4623a7c34ca53830d0a8d983d878ea9ad2f402b2b7a4cefb9df64858e7e53",
+        "authority": "none; no follow-on execution",
+        "manifest": {
+          "attempt": 1,
+          "audit_sha256": "74e87e9d74c54c64a270db130e1aefa54e63381df7477d772614b37b7a7c727d",
+          "campaign_id": "e4cb0fc929a70026ab7a522cc4a5d69525bab29756d3106084c360b26ef2913a",
+          "execution_authorized": false,
+          "files": {
+            "online.json": "3bed779c09b547bc5566763d045068edcde359e2f206314ed0ad1b289000688b",
+            "result.json": "d9916adbe31c42925deaf30ddefbed94dc09029cc5c23e651bba55b82d3a33dd",
+            "trace.json": "5ca746a91ad3af7932d6ffadf978fe2f6c76c42cf8b01fb74fbb74dfd1bc3204"
+          },
+          "frozen_source": "fc4823b96e3c8c065952485a5765a01a67ce3001",
+          "head_sha": "739e501d5b12f2a7041aa3a1aa1072f1e1b54d12",
+          "model_steps": 49152,
+          "numpy": "1.26.4",
+          "protocol_sha256": "18d73069b7d79c0b0c640457571fe1b1abf91c4b0a7c01bae5d851dd271cdd28",
+          "publication_authorized": false,
+          "python": "3.11.9",
+          "run_id": 47310018268,
+          "schema": "codexia.dw88.mixed-evidence.v1",
+          "scientific_validity_verified": false,
+          "source_tree_sha256": "7c9ff9b612393ac3d4c2cee751bae01d7bb296f140d86179c2bc2601c8707faa",
+          "verification": {
+            "execution_authorized": false,
+            "model_steps": 49152,
+            "online_sha256": "59dbce56585e8f99a803162f659f03dde4e47e2c68dbe09da9d5c1576d443135",
+            "selector_decisions": 360,
+            "trace_sha256": "0afb3fc4d2e2e0ca42e05d5322cc8019d9fa6bdad3122b9be58ff271c6f8e78e"
+          },
+          "work_completion": false,
+          "workflow_sha256": "d2014144171253c511cee3fc6bb181d3d7bdf3aa6415f1d4ebc80d9208273277"
+        },
+        "protocol": {
+          "basis_sha256": "dcacd853d2d6f3c7b0e45c02ef05aa6bc8725f63a1a28ab8ed9e5698f0de989d",
+          "evaluation_contract": "Steady decisions at t>=steady_start and t<end. MAE to clean target on corresponding steady sample intervals; per schedule and mode, pool all same-mode steady segments within each seed, then equal seed weights. Transition MAE on [b,b+192), group by ordered direction within each schedule and seed, then equal seed weights. Target improvement on >=2 seeds per schedule. All original gates retained. Report per-boundary and per-seed counts and MAE; no zero denominator acceptance. Binary target versus non-target, not a three-class classifier. At boundary b, require correct held selector at b+192 and b+256 in at least two of the same three seeds. Report first correct decision from b onward and sustained recovery as earliest decision offset from which all decisions through segment end are correct; null if none. Sustained recovery is descriptive, not a new acceptance gate.",
+          "execution_authorized": false,
+          "frozen_source": "fc4823b96e3c8c065952485a5765a01a67ce3001",
+          "gate": {
+            "negative_fpr_max": 0.2,
+            "negative_mae_low_ratio_max": 1.1,
+            "recovery_correct_offsets": [
+              192,
+              256
+            ],
+            "recovery_seed_min_per_boundary": 2,
+            "target_mae_high_ratio_max": 1.1,
+            "target_mae_low_ratio_max": 0.8,
+            "target_recall_min": 0.7,
+            "target_seed_improvement_min": 2,
+            "transition_mae_low_ratio_max": 1.1
+          },
+          "generator_contract": "Use frozen sinusoidal stationary clean source, delay 3, PCG64 SeedSequence([seed,component]) components 1,2,3 as frozen; draw full-length independent input and target noise arrays using frozen scaling. Mask by schedule without reset; recompute observed input delta across boundaries. Same seed pairs the two schedules (not independent replicates). Verify actual generator bytes and RNG behavior before execution.",
+          "goal": "Test whether the frozen AR-DIAG-01 joint selector can follow changing noise regimes within one continuous stream without sacrificing its prior advantages. Design a falsifiable exploratory protocol; do not execute it.",
+          "holdout": false,
+          "hypothesis": "The frozen AR-DIAG-01 joint selector, using thresholds [0.003479057439011196,0.02794966294833584,0.2836547077782265], window 128, stride 64, warmup 256 and fixed alphas [0.001,0.1], can distinguish target-0.8 from clean and input-0.8 within continuous non-resetting streams. After 192 settling samples, target recall must be >=0.7 and negative FPR <=0.2 separately by mode and schedule. At every noninitial boundary, binary selector decisions at offsets 192 and 256 must both identify the destination target/non-target class in at least two of the same three seeds. Target steady adaptive MAE must be <=0.8 times fixed-low MAE and <=1.1 times fixed-high MAE, with improvement over low in at least two seeds per schedule. Negative steady MAE and transition MAE for every present ordered direction must be <=1.1 times fixed-low MAE. Every gate is mandatory; failure, missing denominators or zero comparator baselines falsify the compound hypothesis. No retuning, selective exclusions or schedule changes after results.",
+          "limitations": "The revised accounting resolves the rejected three-trajectory budget violation but uses the entire 49152-step ceiling, leaving no capacity for additional model trajectories. The two fixed-alpha models share observations but retain different adaptation histories; output selection is not equivalent to training a third switched-alpha model. Actual generator bytes, RNG independence, scaling, causal feature availability and predict-before-update behavior remain unverified and require independent review before any execution. Three seeds provide limited statistical power; matching seeds across schedules are paired, not independent replicates. Overlapping windows create dependent decisions. Short segments, mixed-regime boundary windows and adaptation history may cause delayed detection, hysteresis or transient errors. Sustained recovery is descriptive, not an additional acceptance gate. Synthetic sinusoidal regimes cannot establish real-world generalization. Historical diagnostic_pass and policy_pass do not establish within-stream performance. No execution, holdout, publication, scientific validation, work completion or TDNR-02B authority is granted.",
+          "model_steps": 49152,
+          "predecessor_result_sha256": "47d40b5236da63ba85607a4358990ebb66daa4ae789829a72a9cd3b05a3d1dfc",
+          "proposal_sha256": "91256a2c17920d730146ad27360011ac9e497af8b9c461f3217a6ec30c90239c",
+          "protocol_sha256": "18d73069b7d79c0b0c640457571fe1b1abf91c4b0a7c01bae5d851dd271cdd28",
+          "publication_authorized": false,
+          "rejected_stop_sha256": "94e23898fc79bcee2a589c3378fc49a4e4a915783605bbf3658f07ce6100c623",
+          "request_sha256": "c785190c447d15b459e690bd4bfc08237376a66fc7e998c0912b9d7500584356",
+          "schedules": [
+            [
+              {
+                "end": 640,
+                "mode": "clean",
+                "start": 0,
+                "steady_start": 256
+              },
+              {
+                "end": 1408,
+                "mode": "target-0.8",
+                "start": 640,
+                "steady_start": 832
+              },
+              {
+                "end": 2048,
+                "mode": "input-0.8",
+                "start": 1408,
+                "steady_start": 1600
+              },
+              {
+                "end": 2944,
+                "mode": "target-0.8",
+                "start": 2048,
+                "steady_start": 2240
+              },
+              {
+                "end": 4096,
+                "mode": "clean",
+                "start": 2944,
+                "steady_start": 3136
+              }
+            ],
+            [
+              {
+                "end": 512,
+                "mode": "clean",
+                "start": 0,
+                "steady_start": 256
+              },
+              {
+                "end": 1280,
+                "mode": "input-0.8",
+                "start": 512,
+                "steady_start": 704
+              },
+              {
+                "end": 1792,
+                "mode": "target-0.8",
+                "start": 1280,
+                "steady_start": 1472
+              },
+              {
+                "end": 2560,
+                "mode": "clean",
+                "start": 1792,
+                "steady_start": 1984
+              },
+              {
+                "end": 3328,
+                "mode": "target-0.8",
+                "start": 2560,
+                "steady_start": 2752
+              },
+              {
+                "end": 4096,
+                "mode": "input-0.8",
+                "start": 3328,
+                "steady_start": 3520
+              }
+            ]
+          ],
+          "schema": "codexia.dw88.protocol-revision.v1",
+          "scientific_validity_verified": false,
+          "seeds": [
+            409,
+            410,
+            411
+          ],
+          "selector": {
+            "alphas": [
+              0.001,
+              0.1
+            ],
+            "candidate": "joint",
+            "stride": 64,
+            "thresholds": [
+              0.003479057439011196,
+              0.02794966294833584,
+              0.2836547077782265
+            ],
+            "warmup": 256,
+            "window": 128
+          },
+          "semantics": {
+            "accounting": {
+              "adaptive": "stateless output selection; never a third trained reservoir",
+              "extra_model_steps": 0,
+              "samples": 4096,
+              "schedules": 2,
+              "seeds": 3,
+              "selector_decisions": 360,
+              "steps": 49152,
+              "trained_trajectories": [
+                "fixed_low",
+                "fixed_high"
+              ]
+            },
+            "causal_order": [
+              "At decision t in range(256,4096,64), compute frozen joint features exclusively from low-trace samples [t-128,t). Initially low; hold between decisions.",
+              "Select alpha output before reading current observed target; obtain current x and both pre-update predictions from models trained only on samples <t.",
+              "Return selected pre-update prediction; then update BOTH models with identical observed x,y at t. Append x delta, observed y, low prediction to history only after prediction. No selected output feeds either model.",
+              "Clean target and regime labels are scorer-only. Never pass seed, label, clean target or current observed target to selector. Frozen facade predict-before-supervised-update must be verified before execution."
+            ],
+            "generator": "Use frozen sinusoidal stationary clean source, delay 3, PCG64 SeedSequence([seed,component]) components 1,2,3 as frozen; draw full-length independent input and target noise arrays using frozen scaling. Mask by schedule without reset; recompute observed input delta across boundaries. Same seed pairs the two schedules (not independent replicates). Verify actual generator bytes and RNG behavior before execution.",
+            "implementation_review_required": true,
+            "predecessor_policy": "Both fixed-alpha reservoirs update on every observed sample. Decide before sample t using only prior low-alpha trace [t-128,t); choose high if frozen diagnostic positive else low. Hold until next decision, initially low. No hidden labels, current target, clean targets or seed passed to classifier; no hysteresis.",
+            "recovery": "Binary target versus non-target, not a three-class classifier. At boundary b, require correct held selector at b+192 and b+256 in at least two of the same three seeds. Report first correct decision from b onward and sustained recovery as earliest decision offset from which all decisions through segment end are correct; null if none. Sustained recovery is descriptive, not a new acceptance gate.",
+            "scoring": "Steady decisions at t>=steady_start and t<end. MAE to clean target on corresponding steady sample intervals; per schedule and mode, pool all same-mode steady segments within each seed, then equal seed weights. Transition MAE on [b,b+192), group by ordered direction within each schedule and seed, then equal seed weights. Target improvement on >=2 seeds per schedule. All original gates retained. Report per-boundary and per-seed counts and MAE; no zero denominator acceptance."
+          },
+          "tdnr02b": false,
+          "work_completion": false
+        },
+        "result": {
+          "aggregates": [
+            {
+              "mae": {
+                "adaptive": 0.004755296022770348,
+                "high": 0.013854153991493088,
+                "low": 0.004755296022770348
+              },
+              "mode": "clean",
+              "rate": 0.0,
+              "schedule": 0
+            },
+            {
+              "mae": {
+                "adaptive": 0.02662888816344414,
+                "high": 0.06061333818102895,
+                "low": 0.02662888816344414
+              },
+              "mode": "input-0.8",
+              "rate": 0.0,
+              "schedule": 0
+            },
+            {
+              "mae": {
+                "adaptive": 0.0894263658294332,
+                "high": 0.0894263658294332,
+                "low": 0.1659232598132482
+              },
+              "mode": "target-0.8",
+              "rate": 1.0,
+              "schedule": 0
+            },
+            {
+              "direction": [
+                "clean",
+                "target-0.8"
+              ],
+              "mae": {
+                "adaptive": 0.11890181836072465,
+                "high": 0.08832654132006106,
+                "low": 0.16944560814843404
+              },
+              "schedule": 0
+            },
+            {
+              "direction": [
+                "input-0.8",
+                "target-0.8"
+              ],
+              "mae": {
+                "adaptive": 0.15197377974439572,
+                "high": 0.08688304641945577,
+                "low": 0.17186185169208149
+              },
+              "schedule": 0
+            },
+            {
+              "direction": [
+                "target-0.8",
+                "clean"
+              ],
+              "mae": {
+                "adaptive": 0.02457455062448384,
+                "high": 0.027589516755564286,
+                "low": 0.02538182113589602
+              },
+              "schedule": 0
+            },
+            {
+              "direction": [
+                "target-0.8",
+                "input-0.8"
+              ],
+              "mae": {
+                "adaptive": 0.03562159188186433,
+                "high": 0.045849873830396515,
+                "low": 0.036463215743449504
+              },
+              "schedule": 0
+            },
+            {
+              "mae": {
+                "adaptive": 0.005416173048804058,
+                "high": 0.015465441793898726,
+                "low": 0.005416173048804058
+              },
+              "mode": "clean",
+              "rate": 0.0,
+              "schedule": 1
+            },
+            {
+              "mae": {
+                "adaptive": 0.024727040012553114,
+                "high": 0.0580560605010951,
+                "low": 0.024727040012553114
+              },
+              "mode": "input-0.8",
+              "rate": 0.0,
+              "schedule": 1
+            },
+            {
+              "mae": {
+                "adaptive": 0.09525809398696246,
+                "high": 0.09525809398696246,
+                "low": 0.1611480410245897
+              },
+              "mode": "target-0.8",
+              "rate": 1.0,
+              "schedule": 1
+            },
+            {
+              "direction": [
+                "clean",
+                "input-0.8"
+              ],
+              "mae": {
+                "adaptive": 0.020791856287453378,
+                "high": 0.04671759988041808,
+                "low": 0.020791856287453378
+              },
+              "schedule": 1
+            },
+            {
+              "direction": [
+                "clean",
+                "target-0.8"
+              ],
+              "mae": {
+                "adaptive": 0.11804524504884666,
+                "high": 0.08785298595084913,
+                "low": 0.16952616560558256
+              },
+              "schedule": 1
+            },
+            {
+              "direction": [
+                "input-0.8",
+                "target-0.8"
+              ],
+              "mae": {
+                "adaptive": 0.1196860243200003,
+                "high": 0.07833756539567201,
+                "low": 0.142178283208125
+              },
+              "schedule": 1
+            },
+            {
+              "direction": [
+                "target-0.8",
+                "clean"
+              ],
+              "mae": {
+                "adaptive": 0.023019638224466264,
+                "high": 0.027431001715994358,
+                "low": 0.02286868106868588
+              },
+              "schedule": 1
+            },
+            {
+              "direction": [
+                "target-0.8",
+                "input-0.8"
+              ],
+              "mae": {
+                "adaptive": 0.034614376846544136,
+                "high": 0.05072744731133256,
+                "low": 0.037874643586681224
+              },
+              "schedule": 1
+            }
+          ],
+          "boundaries": [
+            {
+              "both_correct_seeds": 3,
+              "boundary": 640,
+              "per_seed": [
+                {
+                  "both_correct": true,
+                  "boundary": 640,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.08316165757456155,
+                    "high": 0.08316165757456155,
+                    "low": 0.17059301637917634
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.10149287062783084,
+                    "high": 0.07463523517528146,
+                    "low": 0.15002795264561206
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 640,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.0992042299212471,
+                    "high": 0.0992042299212471,
+                    "low": 0.1721667982927737
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.11750362957234234,
+                    "high": 0.09072646498662358,
+                    "low": 0.17365231428681568
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 640,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.10269920811673898,
+                    "high": 0.10269920811673898,
+                    "low": 0.1925522044557472
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.13770895488200074,
+                    "high": 0.0996179237982781,
+                    "low": 0.18465655751287438
+                  }
+                }
+              ],
+              "schedule": 0
+            },
+            {
+              "both_correct_seeds": 3,
+              "boundary": 1408,
+              "per_seed": [
+                {
+                  "both_correct": true,
+                  "boundary": 1408,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.029105459899163195,
+                    "high": 0.06636968899510105,
+                    "low": 0.029105459899163195
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 7,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.037810329090182775,
+                    "high": 0.050903979425869716,
+                    "low": 0.03666204003693865
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1408,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.019987058377928326,
+                    "high": 0.05342091902561598,
+                    "low": 0.019987058377928326
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 7,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.03257458322209709,
+                    "high": 0.042123896662590275,
+                    "low": 0.03630930087156627
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1408,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.0307941462132409,
+                    "high": 0.06204940652236981,
+                    "low": 0.0307941462132409
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 7,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.03647986333331312,
+                    "high": 0.044521745402729566,
+                    "low": 0.036418306321843584
+                  }
+                }
+              ],
+              "schedule": 0
+            },
+            {
+              "both_correct_seeds": 3,
+              "boundary": 2048,
+              "per_seed": [
+                {
+                  "both_correct": true,
+                  "boundary": 2048,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 192,
+                  "from_mode": "input-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.07753801621499803,
+                    "high": 0.07753801621499803,
+                    "low": 0.14946269531438972
+                  },
+                  "steady_positives": 11,
+                  "steady_total": 11,
+                  "sustained_recovery": 192,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.17543014163613238,
+                    "high": 0.08221399958687413,
+                    "low": 0.17543014163613238
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2048,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.07553174556259525,
+                    "high": 0.07553174556259525,
+                    "low": 0.14676643695393185
+                  },
+                  "steady_positives": 11,
+                  "steady_total": 11,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.1121662074939509,
+                    "high": 0.06164081641261319,
+                    "low": 0.136572922130676
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2048,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.10147533724541247,
+                    "high": 0.10147533724541247,
+                    "low": 0.17082426924491653
+                  },
+                  "steady_positives": 11,
+                  "steady_total": 11,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.16832499010310384,
+                    "high": 0.11679432325887996,
+                    "low": 0.20358249130943604
+                  }
+                }
+              ],
+              "schedule": 0
+            },
+            {
+              "both_correct_seeds": 3,
+              "boundary": 2944,
+              "per_seed": [
+                {
+                  "both_correct": true,
+                  "boundary": 2944,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.005575119359784408,
+                    "high": 0.016572059380153426,
+                    "low": 0.005575119359784408
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 15,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.026957409264619706,
+                    "high": 0.02973414007387744,
+                    "low": 0.030051831117257524
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2944,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.0035745609265288502,
+                    "high": 0.009843358456651661,
+                    "low": 0.0035745609265288502
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 15,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.026106502369857326,
+                    "high": 0.029200153773426465,
+                    "low": 0.026218909217060275
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2944,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.005230645667140459,
+                    "high": 0.015170500477615926,
+                    "low": 0.005230645667140459
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 15,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.02065974023897449,
+                    "high": 0.023834256419388952,
+                    "low": 0.019874723073370265
+                  }
+                }
+              ],
+              "schedule": 0
+            },
+            {
+              "both_correct_seeds": 3,
+              "boundary": 512,
+              "per_seed": [
+                {
+                  "both_correct": true,
+                  "boundary": 512,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 0,
+                  "from_mode": "clean",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.027182482692095153,
+                    "high": 0.06083738708998738,
+                    "low": 0.027182482692095153
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 0,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.019492362854675007,
+                    "high": 0.043740968662582924,
+                    "low": 0.019492362854675007
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 512,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 0,
+                  "from_mode": "clean",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.021515130246137888,
+                    "high": 0.05126311207260384,
+                    "low": 0.021515130246137888
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 0,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.01742034981332231,
+                    "high": 0.041685921147160875,
+                    "low": 0.01742034981332231
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 512,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 0,
+                  "from_mode": "clean",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.030384693616335515,
+                    "high": 0.06839149151481028,
+                    "low": 0.030384693616335515
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 0,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.025462856194362813,
+                    "high": 0.05472590983151043,
+                    "low": 0.025462856194362813
+                  }
+                }
+              ],
+              "schedule": 1
+            },
+            {
+              "both_correct_seeds": 3,
+              "boundary": 1280,
+              "per_seed": [
+                {
+                  "both_correct": true,
+                  "boundary": 1280,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.10700080821791784,
+                    "high": 0.10700080821791784,
+                    "low": 0.15472850199435967
+                  },
+                  "steady_positives": 5,
+                  "steady_total": 5,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.13011712914015572,
+                    "high": 0.08649960228276243,
+                    "low": 0.15468814809579787
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1280,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.09557859837437163,
+                    "high": 0.09557859837437163,
+                    "low": 0.15816779928583724
+                  },
+                  "steady_positives": 5,
+                  "steady_total": 5,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.10366212185460588,
+                    "high": 0.061213705164090075,
+                    "low": 0.12030735623468886
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1280,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.11407440265824316,
+                    "high": 0.11407440265824316,
+                    "low": 0.18010602104679824
+                  },
+                  "steady_positives": 5,
+                  "steady_total": 5,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.12527882196523932,
+                    "high": 0.08729938874016353,
+                    "low": 0.15153934529388827
+                  }
+                }
+              ],
+              "schedule": 1
+            },
+            {
+              "both_correct_seeds": 3,
+              "boundary": 1792,
+              "per_seed": [
+                {
+                  "both_correct": true,
+                  "boundary": 1792,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.007308830865248423,
+                    "high": 0.017967317815369657,
+                    "low": 0.007308830865248423
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.024021032117598526,
+                    "high": 0.029652798247020537,
+                    "low": 0.024482531202552383
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1792,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.004314362301556895,
+                    "high": 0.015247139491143261,
+                    "low": 0.004314362301556895
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.030865721322545364,
+                    "high": 0.03463659879135703,
+                    "low": 0.029630556376155887
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1792,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.0055686965113333695,
+                    "high": 0.01499104534546342,
+                    "low": 0.0055686965113333695
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.014172161233254904,
+                    "high": 0.018003608109605503,
+                    "low": 0.014492955627349384
+                  }
+                }
+              ],
+              "schedule": 1
+            },
+            {
+              "both_correct_seeds": 3,
+              "boundary": 2560,
+              "per_seed": [
+                {
+                  "both_correct": true,
+                  "boundary": 2560,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.09115139004059014,
+                    "high": 0.09115139004059014,
+                    "low": 0.16810901989716256
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.10642745109492989,
+                    "high": 0.08319442911686663,
+                    "low": 0.16490780188186188
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2560,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.08705313719535124,
+                    "high": 0.08705313719535124,
+                    "low": 0.14876687532535238
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.12180202660947063,
+                    "high": 0.08864645757984636,
+                    "low": 0.1675218323239913
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2560,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.09041446178625417,
+                    "high": 0.09041446178625417,
+                    "low": 0.1612581171550175
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.1259062574421394,
+                    "high": 0.09171807115583443,
+                    "low": 0.1761488626108946
+                  }
+                }
+              ],
+              "schedule": 1
+            },
+            {
+              "both_correct_seeds": 3,
+              "boundary": 3328,
+              "per_seed": [
+                {
+                  "both_correct": true,
+                  "boundary": 3328,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.015393958325621845,
+                    "high": 0.04571137288038482,
+                    "low": 0.015393958325621845
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.03170853881160668,
+                    "high": 0.039562317892844236,
+                    "low": 0.05182615974098748
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 3328,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.025107998720688657,
+                    "high": 0.05546083547479726,
+                    "low": 0.025107998720688657
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.03381662767090661,
+                    "high": 0.056952833151299447,
+                    "low": 0.03121054120263012
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 3328,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.02877797647443962,
+                    "high": 0.06667216397398706,
+                    "low": 0.02877797647443962
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.038317964057119104,
+                    "high": 0.055667190889853994,
+                    "low": 0.030587229816426077
+                  }
+                }
+              ],
+              "schedule": 1
+            }
+          ],
+          "checks": {
+            "0/boundary/1408": true,
+            "0/boundary/2048": true,
+            "0/boundary/2944": true,
+            "0/boundary/640": true,
+            "0/steady/clean/low": true,
+            "0/steady/clean/rate": true,
+            "0/steady/input-0.8/low": true,
+            "0/steady/input-0.8/rate": true,
+            "0/steady/target-0.8/high": true,
+            "0/steady/target-0.8/low": true,
+            "0/steady/target-0.8/rate": true,
+            "0/steady/target-0.8/seed_improvement": true,
+            "0/transition/clean/target-0.8": true,
+            "0/transition/input-0.8/target-0.8": true,
+            "0/transition/target-0.8/clean": true,
+            "0/transition/target-0.8/input-0.8": true,
+            "1/boundary/1280": true,
+            "1/boundary/1792": true,
+            "1/boundary/2560": true,
+            "1/boundary/3328": true,
+            "1/boundary/512": true,
+            "1/steady/clean/low": true,
+            "1/steady/clean/rate": true,
+            "1/steady/input-0.8/low": true,
+            "1/steady/input-0.8/rate": true,
+            "1/steady/target-0.8/high": true,
+            "1/steady/target-0.8/low": true,
+            "1/steady/target-0.8/rate": true,
+            "1/steady/target-0.8/seed_improvement": true,
+            "1/transition/clean/input-0.8": true,
+            "1/transition/clean/target-0.8": true,
+            "1/transition/input-0.8/target-0.8": true,
+            "1/transition/target-0.8/clean": true,
+            "1/transition/target-0.8/input-0.8": true
+          },
+          "execution_authorized": false,
+          "per_seed": [
+            {
+              "boundaries": [
+                {
+                  "both_correct": true,
+                  "boundary": 640,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.08316165757456155,
+                    "high": 0.08316165757456155,
+                    "low": 0.17059301637917634
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.10149287062783084,
+                    "high": 0.07463523517528146,
+                    "low": 0.15002795264561206
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1408,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.029105459899163195,
+                    "high": 0.06636968899510105,
+                    "low": 0.029105459899163195
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 7,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.037810329090182775,
+                    "high": 0.050903979425869716,
+                    "low": 0.03666204003693865
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2048,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 192,
+                  "from_mode": "input-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.07753801621499803,
+                    "high": 0.07753801621499803,
+                    "low": 0.14946269531438972
+                  },
+                  "steady_positives": 11,
+                  "steady_total": 11,
+                  "sustained_recovery": 192,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.17543014163613238,
+                    "high": 0.08221399958687413,
+                    "low": 0.17543014163613238
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2944,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.005575119359784408,
+                    "high": 0.016572059380153426,
+                    "low": 0.005575119359784408
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 15,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.026957409264619706,
+                    "high": 0.02973414007387744,
+                    "low": 0.030051831117257524
+                  }
+                }
+              ],
+              "schedule": 0,
+              "seed": 409,
+              "steady": [
+                {
+                  "mae": {
+                    "adaptive": 0.0056508345860550495,
+                    "high": 0.016120171942511186,
+                    "low": 0.0056508345860550495
+                  },
+                  "mode": "clean",
+                  "positives": 0,
+                  "total": 21
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.029105459899163195,
+                    "high": 0.06636968899510105,
+                    "low": 0.029105459899163195
+                  },
+                  "mode": "input-0.8",
+                  "positives": 0,
+                  "total": 7
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.08006865482680162,
+                    "high": 0.08006865482680162,
+                    "low": 0.15897133979354366
+                  },
+                  "mode": "target-0.8",
+                  "positives": 20,
+                  "total": 20
+                }
+              ],
+              "transition": [
+                {
+                  "direction": [
+                    "clean",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.10149287062783084,
+                    "high": 0.07463523517528146,
+                    "low": 0.15002795264561206
+                  }
+                },
+                {
+                  "direction": [
+                    "input-0.8",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.17543014163613238,
+                    "high": 0.08221399958687413,
+                    "low": 0.17543014163613238
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "clean"
+                  ],
+                  "mae": {
+                    "adaptive": 0.026957409264619706,
+                    "high": 0.02973414007387744,
+                    "low": 0.030051831117257524
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "input-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.037810329090182775,
+                    "high": 0.050903979425869716,
+                    "low": 0.03666204003693865
+                  }
+                }
+              ]
+            },
+            {
+              "boundaries": [
+                {
+                  "both_correct": true,
+                  "boundary": 640,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.0992042299212471,
+                    "high": 0.0992042299212471,
+                    "low": 0.1721667982927737
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.11750362957234234,
+                    "high": 0.09072646498662358,
+                    "low": 0.17365231428681568
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1408,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.019987058377928326,
+                    "high": 0.05342091902561598,
+                    "low": 0.019987058377928326
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 7,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.03257458322209709,
+                    "high": 0.042123896662590275,
+                    "low": 0.03630930087156627
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2048,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.07553174556259525,
+                    "high": 0.07553174556259525,
+                    "low": 0.14676643695393185
+                  },
+                  "steady_positives": 11,
+                  "steady_total": 11,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.1121662074939509,
+                    "high": 0.06164081641261319,
+                    "low": 0.136572922130676
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2944,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.0035745609265288502,
+                    "high": 0.009843358456651661,
+                    "low": 0.0035745609265288502
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 15,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.026106502369857326,
+                    "high": 0.029200153773426465,
+                    "low": 0.026218909217060275
+                  }
+                }
+              ],
+              "schedule": 0,
+              "seed": 410,
+              "steady": [
+                {
+                  "mae": {
+                    "adaptive": 0.0033139630722809634,
+                    "high": 0.010107917896275808,
+                    "low": 0.0033139630722809634
+                  },
+                  "mode": "clean",
+                  "positives": 0,
+                  "total": 21
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.019987058377928326,
+                    "high": 0.05342091902561598,
+                    "low": 0.019987058377928326
+                  },
+                  "mode": "input-0.8",
+                  "positives": 0,
+                  "total": 7
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.08618436352398859,
+                    "high": 0.08618436352398859,
+                    "low": 0.1581965995564107
+                  },
+                  "mode": "target-0.8",
+                  "positives": 20,
+                  "total": 20
+                }
+              ],
+              "transition": [
+                {
+                  "direction": [
+                    "clean",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.11750362957234234,
+                    "high": 0.09072646498662358,
+                    "low": 0.17365231428681568
+                  }
+                },
+                {
+                  "direction": [
+                    "input-0.8",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.1121662074939509,
+                    "high": 0.06164081641261319,
+                    "low": 0.136572922130676
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "clean"
+                  ],
+                  "mae": {
+                    "adaptive": 0.026106502369857326,
+                    "high": 0.029200153773426465,
+                    "low": 0.026218909217060275
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "input-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.03257458322209709,
+                    "high": 0.042123896662590275,
+                    "low": 0.03630930087156627
+                  }
+                }
+              ]
+            },
+            {
+              "boundaries": [
+                {
+                  "both_correct": true,
+                  "boundary": 640,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.10269920811673898,
+                    "high": 0.10269920811673898,
+                    "low": 0.1925522044557472
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.13770895488200074,
+                    "high": 0.0996179237982781,
+                    "low": 0.18465655751287438
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1408,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.0307941462132409,
+                    "high": 0.06204940652236981,
+                    "low": 0.0307941462132409
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 7,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.03647986333331312,
+                    "high": 0.044521745402729566,
+                    "low": 0.036418306321843584
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2048,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.10147533724541247,
+                    "high": 0.10147533724541247,
+                    "low": 0.17082426924491653
+                  },
+                  "steady_positives": 11,
+                  "steady_total": 11,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.16832499010310384,
+                    "high": 0.11679432325887996,
+                    "low": 0.20358249130943604
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2944,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.005230645667140459,
+                    "high": 0.015170500477615926,
+                    "low": 0.005230645667140459
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 15,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.02065974023897449,
+                    "high": 0.023834256419388952,
+                    "low": 0.019874723073370265
+                  }
+                }
+              ],
+              "schedule": 0,
+              "seed": 411,
+              "steady": [
+                {
+                  "mae": {
+                    "adaptive": 0.00530109040997503,
+                    "high": 0.015334372135692267,
+                    "low": 0.00530109040997503
+                  },
+                  "mode": "clean",
+                  "positives": 0,
+                  "total": 21
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.0307941462132409,
+                    "high": 0.06204940652236981,
+                    "low": 0.0307941462132409
+                  },
+                  "mode": "input-0.8",
+                  "positives": 0,
+                  "total": 7
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.10202607913750938,
+                    "high": 0.10202607913750938,
+                    "low": 0.18060184008979033
+                  },
+                  "mode": "target-0.8",
+                  "positives": 20,
+                  "total": 20
+                }
+              ],
+              "transition": [
+                {
+                  "direction": [
+                    "clean",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.13770895488200074,
+                    "high": 0.0996179237982781,
+                    "low": 0.18465655751287438
+                  }
+                },
+                {
+                  "direction": [
+                    "input-0.8",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.16832499010310384,
+                    "high": 0.11679432325887996,
+                    "low": 0.20358249130943604
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "clean"
+                  ],
+                  "mae": {
+                    "adaptive": 0.02065974023897449,
+                    "high": 0.023834256419388952,
+                    "low": 0.019874723073370265
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "input-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.03647986333331312,
+                    "high": 0.044521745402729566,
+                    "low": 0.036418306321843584
+                  }
+                }
+              ]
+            },
+            {
+              "boundaries": [
+                {
+                  "both_correct": true,
+                  "boundary": 512,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 0,
+                  "from_mode": "clean",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.027182482692095153,
+                    "high": 0.06083738708998738,
+                    "low": 0.027182482692095153
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 0,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.019492362854675007,
+                    "high": 0.043740968662582924,
+                    "low": 0.019492362854675007
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1280,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.10700080821791784,
+                    "high": 0.10700080821791784,
+                    "low": 0.15472850199435967
+                  },
+                  "steady_positives": 5,
+                  "steady_total": 5,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.13011712914015572,
+                    "high": 0.08649960228276243,
+                    "low": 0.15468814809579787
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1792,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.007308830865248423,
+                    "high": 0.017967317815369657,
+                    "low": 0.007308830865248423
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.024021032117598526,
+                    "high": 0.029652798247020537,
+                    "low": 0.024482531202552383
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2560,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.09115139004059014,
+                    "high": 0.09115139004059014,
+                    "low": 0.16810901989716256
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.10642745109492989,
+                    "high": 0.08319442911686663,
+                    "low": 0.16490780188186188
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 3328,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 409,
+                  "steady_mae": {
+                    "adaptive": 0.015393958325621845,
+                    "high": 0.04571137288038482,
+                    "low": 0.015393958325621845
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.03170853881160668,
+                    "high": 0.039562317892844236,
+                    "low": 0.05182615974098748
+                  }
+                }
+              ],
+              "schedule": 1,
+              "seed": 409,
+              "steady": [
+                {
+                  "mae": {
+                    "adaptive": 0.0069475751073904395,
+                    "high": 0.017093662571443655,
+                    "low": 0.0069475751073904395
+                  },
+                  "mode": "clean",
+                  "positives": 0,
+                  "total": 13
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.021288220508858497,
+                    "high": 0.053274379985186096,
+                    "low": 0.021288220508858497
+                  },
+                  "mode": "input-0.8",
+                  "positives": 0,
+                  "total": 18
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.09681189653249289,
+                    "high": 0.09681189653249289,
+                    "low": 0.1633302635033044
+                  },
+                  "mode": "target-0.8",
+                  "positives": 14,
+                  "total": 14
+                }
+              ],
+              "transition": [
+                {
+                  "direction": [
+                    "clean",
+                    "input-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.019492362854675007,
+                    "high": 0.043740968662582924,
+                    "low": 0.019492362854675007
+                  }
+                },
+                {
+                  "direction": [
+                    "clean",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.10642745109492989,
+                    "high": 0.08319442911686663,
+                    "low": 0.16490780188186188
+                  }
+                },
+                {
+                  "direction": [
+                    "input-0.8",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.13011712914015572,
+                    "high": 0.08649960228276243,
+                    "low": 0.15468814809579787
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "clean"
+                  ],
+                  "mae": {
+                    "adaptive": 0.024021032117598526,
+                    "high": 0.029652798247020537,
+                    "low": 0.024482531202552383
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "input-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.03170853881160668,
+                    "high": 0.039562317892844236,
+                    "low": 0.05182615974098748
+                  }
+                }
+              ]
+            },
+            {
+              "boundaries": [
+                {
+                  "both_correct": true,
+                  "boundary": 512,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 0,
+                  "from_mode": "clean",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.021515130246137888,
+                    "high": 0.05126311207260384,
+                    "low": 0.021515130246137888
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 0,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.01742034981332231,
+                    "high": 0.041685921147160875,
+                    "low": 0.01742034981332231
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1280,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.09557859837437163,
+                    "high": 0.09557859837437163,
+                    "low": 0.15816779928583724
+                  },
+                  "steady_positives": 5,
+                  "steady_total": 5,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.10366212185460588,
+                    "high": 0.061213705164090075,
+                    "low": 0.12030735623468886
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1792,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.004314362301556895,
+                    "high": 0.015247139491143261,
+                    "low": 0.004314362301556895
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.030865721322545364,
+                    "high": 0.03463659879135703,
+                    "low": 0.029630556376155887
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2560,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.08705313719535124,
+                    "high": 0.08705313719535124,
+                    "low": 0.14876687532535238
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.12180202660947063,
+                    "high": 0.08864645757984636,
+                    "low": 0.1675218323239913
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 3328,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 410,
+                  "steady_mae": {
+                    "adaptive": 0.025107998720688657,
+                    "high": 0.05546083547479726,
+                    "low": 0.025107998720688657
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.03381662767090661,
+                    "high": 0.056952833151299447,
+                    "low": 0.03121054120263012
+                  }
+                }
+              ],
+              "schedule": 1,
+              "seed": 410,
+              "steady": [
+                {
+                  "mae": {
+                    "adaptive": 0.00370978129694897,
+                    "high": 0.013752509170682058,
+                    "low": 0.00370978129694897
+                  },
+                  "mode": "clean",
+                  "positives": 0,
+                  "total": 13
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.023311564483413275,
+                    "high": 0.05336197377370055,
+                    "low": 0.023311564483413275
+                  },
+                  "mode": "input-0.8",
+                  "positives": 0,
+                  "total": 18
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.0900979447592871,
+                    "high": 0.0900979447592871,
+                    "low": 0.1521243481683827
+                  },
+                  "mode": "target-0.8",
+                  "positives": 14,
+                  "total": 14
+                }
+              ],
+              "transition": [
+                {
+                  "direction": [
+                    "clean",
+                    "input-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.01742034981332231,
+                    "high": 0.041685921147160875,
+                    "low": 0.01742034981332231
+                  }
+                },
+                {
+                  "direction": [
+                    "clean",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.12180202660947063,
+                    "high": 0.08864645757984636,
+                    "low": 0.1675218323239913
+                  }
+                },
+                {
+                  "direction": [
+                    "input-0.8",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.10366212185460588,
+                    "high": 0.061213705164090075,
+                    "low": 0.12030735623468886
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "clean"
+                  ],
+                  "mae": {
+                    "adaptive": 0.030865721322545364,
+                    "high": 0.03463659879135703,
+                    "low": 0.029630556376155887
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "input-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.03381662767090661,
+                    "high": 0.056952833151299447,
+                    "low": 0.03121054120263012
+                  }
+                }
+              ]
+            },
+            {
+              "boundaries": [
+                {
+                  "both_correct": true,
+                  "boundary": 512,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 0,
+                  "from_mode": "clean",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.030384693616335515,
+                    "high": 0.06839149151481028,
+                    "low": 0.030384693616335515
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 0,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.025462856194362813,
+                    "high": 0.05472590983151043,
+                    "low": 0.025462856194362813
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1280,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "input-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.11407440265824316,
+                    "high": 0.11407440265824316,
+                    "low": 0.18010602104679824
+                  },
+                  "steady_positives": 5,
+                  "steady_total": 5,
+                  "sustained_recovery": 128,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.12527882196523932,
+                    "high": 0.08729938874016353,
+                    "low": 0.15153934529388827
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 1792,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 128,
+                  "from_mode": "target-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.0055686965113333695,
+                    "high": 0.01499104534546342,
+                    "low": 0.0055686965113333695
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 128,
+                  "to_mode": "clean",
+                  "transition_mae": {
+                    "adaptive": 0.014172161233254904,
+                    "high": 0.018003608109605503,
+                    "low": 0.014492955627349384
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 2560,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "clean",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.09041446178625417,
+                    "high": 0.09041446178625417,
+                    "low": 0.1612581171550175
+                  },
+                  "steady_positives": 9,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "target-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.1259062574421394,
+                    "high": 0.09171807115583443,
+                    "low": 0.1761488626108946
+                  }
+                },
+                {
+                  "both_correct": true,
+                  "boundary": 3328,
+                  "correct_offsets": [
+                    true,
+                    true
+                  ],
+                  "first_correct": 64,
+                  "from_mode": "target-0.8",
+                  "seed": 411,
+                  "steady_mae": {
+                    "adaptive": 0.02877797647443962,
+                    "high": 0.06667216397398706,
+                    "low": 0.02877797647443962
+                  },
+                  "steady_positives": 0,
+                  "steady_total": 9,
+                  "sustained_recovery": 64,
+                  "to_mode": "input-0.8",
+                  "transition_mae": {
+                    "adaptive": 0.038317964057119104,
+                    "high": 0.055667190889853994,
+                    "low": 0.030587229816426077
+                  }
+                }
+              ],
+              "schedule": 1,
+              "seed": 411,
+              "steady": [
+                {
+                  "mae": {
+                    "adaptive": 0.0055911627420727646,
+                    "high": 0.015550153639570463,
+                    "low": 0.0055911627420727646
+                  },
+                  "mode": "clean",
+                  "positives": 0,
+                  "total": 13
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.029581335045387562,
+                    "high": 0.06753182774439866,
+                    "low": 0.029581335045387562
+                  },
+                  "mode": "input-0.8",
+                  "positives": 0,
+                  "total": 18
+                },
+                {
+                  "mae": {
+                    "adaptive": 0.09886444066910739,
+                    "high": 0.09886444066910739,
+                    "low": 0.16798951140208204
+                  },
+                  "mode": "target-0.8",
+                  "positives": 14,
+                  "total": 14
+                }
+              ],
+              "transition": [
+                {
+                  "direction": [
+                    "clean",
+                    "input-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.025462856194362813,
+                    "high": 0.05472590983151043,
+                    "low": 0.025462856194362813
+                  }
+                },
+                {
+                  "direction": [
+                    "clean",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.1259062574421394,
+                    "high": 0.09171807115583443,
+                    "low": 0.1761488626108946
+                  }
+                },
+                {
+                  "direction": [
+                    "input-0.8",
+                    "target-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.12527882196523932,
+                    "high": 0.08729938874016353,
+                    "low": 0.15153934529388827
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "clean"
+                  ],
+                  "mae": {
+                    "adaptive": 0.014172161233254904,
+                    "high": 0.018003608109605503,
+                    "low": 0.014492955627349384
+                  }
+                },
+                {
+                  "direction": [
+                    "target-0.8",
+                    "input-0.8"
+                  ],
+                  "mae": {
+                    "adaptive": 0.038317964057119104,
+                    "high": 0.055667190889853994,
+                    "low": 0.030587229816426077
+                  }
+                }
+              ]
+            }
+          ],
+          "protocol_sha256": "18d73069b7d79c0b0c640457571fe1b1abf91c4b0a7c01bae5d851dd271cdd28",
+          "publication_authorized": false,
+          "result": "hypothesis_pass",
+          "result_sha256": "91f8d38e51633b584edd32981a86d73afe9765ce567ad1de1e51f83c1ce23f51",
+          "schema": "codexia.dw88.mixed-score.v1",
+          "scientific_validity_verified": false,
+          "trace_sha256": "0afb3fc4d2e2e0ca42e05d5322cc8019d9fa6bdad3122b9be58ff271c6f8e78e",
+          "work_completion": false
+        }
+      },
+      "schema": "codexia.dw88.result-review-recovery.v1"
+    },
+    "review": {
+      "repair_sha256": "0fd53729d0fbacf035cbb471a21604c6b73f4a52c2f0195db3ce04490d6a9a66",
+      "protocol_sha256": "18d73069b7d79c0b0c640457571fe1b1abf91c4b0a7c01bae5d851dd271cdd28",
+      "decision": "approve",
+      "rationale": "Исправление удаляет только оболочку CodeBlock, не меняя семантику. Численные утверждения согласуются с представленными результатами: target recall=1.0, negative FPR=0.0; снижение target steady MAE относительно fixed-low составляет 46.1% и 40.9%, adaptive равен fixed-high. Улучшение подтверждено для 3/3 seed в обоих расписаниях. Negative steady MAE равен fixed-low; агрегированные transition MAE удовлетворяют пределу 1.1×low. Все 9 границ проходят проверки +192/+256 для 3/3 seed. Ограничения корректны; независимая научная валидность не установлена. Следующая гипотеза проверяема и мотивирована задержкой восстановления 128–192 отсчёта. Однако сокращение target-сегментов до 256–384 требует нового предварительно рассмотренного scoring contract: при длине 256 проверка b+256 уже попадает в следующий сегмент; необходимо пересмотреть recovery gates, steady-интервалы и знаменатели без подгонки под результаты. Одобрение относится исключительно к научной оценке исторического предложения и не разрешает выполнение, изменение протокола, публикацию или завершение работы."
+    },
+    "receipt": {
+      "request_id": "5a8b6404-015c-4375-b070-373a0943c90b",
+      "request_digest": "7e61f1563828275e877874c07ec475d9c8822fc0dd88acd8a5258780bc72d6f3",
+      "grant_digest": "cde8fe8685a3b42546fa55a75d079ab92f206d287dbaaf8ede96c6504a141aaa",
+      "outcome_id": "ce5c38ee-7c95-4644-88a2-e7ad02125a41",
+      "turn": {
+        "conversation_id": "6b128bb4-c9e0-83eb-a317-fdb374c06bde",
+        "parent_message_id": "41c184b3-a3b9-4991-b16f-92aa5128f5cb",
+        "user_message_id": "d1f25bb3-0b4b-404e-ba8c-f57acbbff3d6",
+        "assistant_message_id": "d604de43-b297-4c7c-a100-37e9c5e0b5d2",
+        "prompt_sha256": "44a2642dc5684ee7c009a606b43632ddf7a383699d77489d78c3f6df415b4d64",
+        "response_sha256": "e063267733de5586145cdbb49c2e6be0cd7e6d955104a92ba1421aabd9ab29c8",
+        "response_text": "<escape>{\n  \"repair_sha256\": \"0fd53729d0fbacf035cbb471a21604c6b73f4a52c2f0195db3ce04490d6a9a66\",\n  \"protocol_sha256\": \"18d73069b7d79c0b0c640457571fe1b1abf91c4b0a7c01bae5d851dd271cdd28\",\n  \"decision\": \"approve\",\n  \"rationale\": \"Исправление удаляет только оболочку CodeBlock, не меняя семантику. Численные утверждения согласуются с представленными результатами: target recall=1.0, negative FPR=0.0; снижение target steady MAE относительно fixed-low составляет 46.1% и 40.9%, adaptive равен fixed-high. Улучшение подтверждено для 3/3 seed в обоих расписаниях. Negative steady MAE равен fixed-low; агрегированные transition MAE удовлетворяют пределу 1.1×low. Все 9 границ проходят проверки +192/+256 для 3/3 seed. Ограничения корректны; независимая научная валидность не установлена. Следующая гипотеза проверяема и мотивирована задержкой восстановления 128–192 отсчёта. Однако сокращение target-сегментов до 256–384 требует нового предварительно рассмотренного scoring contract: при длине 256 проверка b+256 уже попадает в следующий сегмент; необходимо пересмотреть recovery gates, steady-интервалы и знаменатели без подгонки под результаты. Одобрение относится исключительно к научной оценке исторического предложения и не разрешает выполнение, изменение протокола, публикацию или завершение работы.\"\n}</escape>",
+        "finish_reason": "stop"
+      }
+    },
+    "work_id": "a275f9ac-0e99-4f7d-9727-9b6401d961ad",
+    "pack_digest": "a95a8c84b52b40373a79ccdad1b4383d5dca33af8d332ba38029eca9310835cc",
+    "admitted_for_execution": false,
+    "decision": "propose_next"
+  },
+  "native": {
+    "program_digest": "166f2e63bdb92119cb1e0eba0e36aa85965c441c4f6d65330a56fd61dca3d8df",
+    "revoked": true,
+    "expired": false,
+    "allocated_sends": 1,
+    "send_admissions": 1,
+    "children": [
+      [
+        "review",
+        "a275f9ac-0e99-4f7d-9727-9b6401d961ad",
+        1
+      ]
+    ],
+    "turns": [
+      [
+        "review",
+        "2537b1799bf0a8006a2e5a699c12a9dfa5b89117381b52b022702955a7225990",
+        "5a8b6404-015c-4375-b070-373a0943c90b",
+        "cde8fe8685a3b42546fa55a75d079ab92f206d287dbaaf8ede96c6504a141aaa",
+        1
+      ]
+    ],
+    "capability_authorized": false
+  },
+  "execution_authorized": false,
+  "publication_authorized": false,
+  "scientific_validity_verified": false,
+  "work_completion": false,
+  "max_dispatches": 0,
+  "replay_allowed": false,
+  "revoked": true,
+  "stop_sha256": "1cf5b52f6c292b51fc6b0a6cdd5fc11debc368d5cb565b5c708a634b4d370967"
+}

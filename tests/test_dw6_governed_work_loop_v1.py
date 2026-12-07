@@ -11,6 +11,51 @@ from tools import dw6_governed_work_loop_v1 as dw6
 DIGEST = "a" * 64
 
 
+def test_supervised_owned_launch_wraps_once_before_work_access(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import codexia_manual_agent.execution.cwa_owned_temp as owned
+
+    calls = []
+    def fake_launch(command, **kwargs):
+        calls.append((command, kwargs))
+        return SimpleNamespace(timed_out=False, exit_code=17)
+    monkeypatch.setattr(owned, 'run_owned_attempt', fake_launch)
+    code = dw6.main([
+        'advance', '--project', 'isolated', '--auth-file', 'fake',
+        '--supervisor-file', 'fake-supervisor', '--continue-worker',
+        '--owned-temp-root', str(tmp_path), '--owned-timeout=120',
+    ])
+    assert code == 17 and len(calls) == 1
+    command, kwargs = calls[0]
+    assert '--continue-worker' in command and '--supervisor-file' in command
+    assert not any(arg.startswith('--owned-') for arg in command)
+    assert kwargs['temp_root'] == str(tmp_path) and kwargs['timeout'] == 120
+    assert kwargs['inherit_stdio'] is True
+
+
+def test_owned_launch_rejects_non_supervised_mode(tmp_path):
+    with pytest.raises(SystemExit):
+        dw6.main(['advance', '--project', 'x', '--auth-file', 'fake',
+                  '--owned-temp-root', str(tmp_path), '--owned-timeout', '120'])
+
+
+def test_owned_launch_interrupt_does_not_restart(tmp_path, monkeypatch):
+    import codexia_manual_agent.execution.cwa_owned_temp as owned
+
+    calls = []
+    def interrupt(*args, **kwargs):
+        calls.append(1)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(owned, 'run_owned_attempt', interrupt)
+    assert dw6.main([
+        'advance', '--project', 'isolated', '--auth-file', 'fake',
+        '--supervisor-file', 'fake-supervisor', '--interpret',
+        '--owned-temp-root', str(tmp_path), '--owned-timeout', '120',
+    ]) == 130
+    assert calls == [1]
+
+
 def work(*, review=False, results=(), yield_kind="none", handoff=False, receipt=False):
     return {
         "plan_sha256": DIGEST,

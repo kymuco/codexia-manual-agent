@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Codexia | Workspace</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body><header><div class="brand"><span class="mark">C</span><div><strong>Codexia</strong><small>Operator workspace / v1</small></div></div><div class="headright"><span class="muted">LOCAL · READ ONLY</span><button id="refresh">Обновить</button></div></header>
+<main><div class="intro"><div><div class="eyebrow">DELEGATED WORK</div><h1>Рабочее пространство</h1><p>Наблюдение за сохранёнными работами и их полномочиями.</p></div><div id="connection" role="status">Подключение…</div></div>
+<section id="metrics" class="metrics" aria-label="Сводка"></section><div id="notice" role="status"></div>
+<div class="layout"><aside><div class="sectionhead"><h2>Работы</h2><select id="filter" aria-label="Фильтр"><option value="all">Все</option><option value="active">Активные</option><option value="attention">Требуют внимания</option><option value="completed">Завершённые</option></select></div><div id="works"></div></aside>
+<section id="detail" aria-live="polite"><p class="muted">Выберите работу.</p></section></div></main>
+<footer>Источники: Gen2 WorkStore, Authority Ledger, Persistent Host. Наблюдаемое состояние не является подтверждением активности процесса. Управление — через CLI.</footer></body></html>

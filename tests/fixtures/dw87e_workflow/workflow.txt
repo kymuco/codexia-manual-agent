@@ -1,0 +1,114 @@
+name: AR-DIAG-01 bounded regime campaign
+run-name: AR-DIAG-01 ${{ inputs.campaign_id }} ${{ inputs.phase }}
+on:
+  workflow_dispatch:
+    inputs:
+      campaign_id:
+        description: Exact 64-hex campaign identity from Host
+        required: true
+        type: string
+      phase:
+        required: true
+        type: choice
+        options: [diagnostic, policy]
+      candidate:
+        required: true
+        type: choice
+        options: [magnitude, joint]
+      prior_run_id:
+        description: Diagnostic run ID or none
+        required: true
+        type: string
+        default: none
+      prior_artifact_sha256:
+        description: Diagnostic archive digest or none
+        required: true
+        type: string
+        default: none
+      prior_result_sha256:
+        description: Independently recomputed diagnostic result digest or none
+        required: true
+        type: string
+        default: none
+      confirmation:
+        description: Exact RUN-AR-DIAG-01 confirmation from Host
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ar-diag-01
+  cancel-in-progress: false
+jobs:
+  evaluate:
+    if: github.repository == 'kymuco/adaptive-reservoir' && github.actor == 'kymuco' && github.triggering_actor == 'kymuco' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONOPTIMIZE: '0'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      NUMEXPR_NUM_THREADS: '1'
+    steps:
+      - name: Checkout exact workflow infrastructure
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: infra
+          persist-credentials: false
+      - name: Checkout frozen scientific source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: fc4823b96e3c8c065952485a5765a01a67ce3001
+          path: frozen
+          persist-credentials: false
+      - name: Set up pinned Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11.9'
+      - name: Install pinned NumPy
+        run: |
+          python -m pip install --only-binary=:all: --no-deps numpy==1.26.4
+      - name: Verify trusted helper bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check <<'HASHES'
+          f732902cb967355135961ab6be8af53a2e0cd4f6b4174d94668fb65b6a81ba7f  infra/.github/ar-diag-01/tools/dw87e_regime_campaign_v1.py
+          e366abbfab648a1bc29fa1dccdb9c3fec956b43a7e59706b79d3f27a2e041c49  infra/.github/ar-diag-01/tools/dw87e_regime_trace_runner_v1.py
+          9eb05346fb54fea37f27396b4581bc9142328d82d1ee38604b04444c0ce029e1  infra/.github/ar-diag-01/tools/dw87e_regime_workflow_v1.py
+          HASHES
+      - name: Verify prior gate and collect bounded trace
+        shell: bash
+        env:
+          AR_CAMPAIGN: ${{ inputs.campaign_id }}
+          AR_PHASE: ${{ inputs.phase }}
+          AR_CANDIDATE: ${{ inputs.candidate }}
+          AR_PRIOR_RUN: ${{ inputs.prior_run_id }}
+          AR_PRIOR_ZIP: ${{ inputs.prior_artifact_sha256 }}
+          AR_PRIOR_RESULT: ${{ inputs.prior_result_sha256 }}
+          AR_CONFIRM: ${{ inputs.confirmation }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -I -B - <<'PYTHON'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path(os.environ['GITHUB_WORKSPACE']) / 'infra/.github/ar-diag-01'))
+          from tools.dw87e_regime_workflow_v1 import runner_main
+          runner_main()
+          PYTHON
+      - name: Upload exact trace evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ar-diag-01-${{ inputs.phase }}
+          path: |
+            ${{ runner.temp }}/ar-diag-01-evidence/trace.json
+            ${{ runner.temp }}/ar-diag-01-evidence/result.json
+            ${{ runner.temp }}/ar-diag-01-evidence/manifest.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 6

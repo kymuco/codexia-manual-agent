@@ -1,0 +1,101 @@
+name: Codexia unified smoke
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths: [experiments/dw854/predictor.py]
+  workflow_dispatch:
+    inputs:
+      mode:
+        required: true
+        type: choice
+        options: [negative, positive]
+      source_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.actor == 'kymuco' && github.run_attempt == '1' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'codexia/')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.source_sha }}
+      MODE: ${{ github.event_name == 'pull_request' && 'ci' || inputs.mode }}
+    steps:
+      - name: Validate source selector
+        shell: bash
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$MODE" == ci || "$MODE" == negative || "$MODE" == positive ]]
+      - name: Checkout exact source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Evaluate restricted predictor
+        shell: bash
+        run: |
+          python3 -I -B - <<'PYTHON'
+          import ast
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          source = os.environ["SOURCE_SHA"]
+          mode = os.environ["MODE"]
+          assert re.fullmatch(r"[0-9a-f]{40}", source), "invalid source SHA"
+          assert mode in ("ci", "negative", "positive"), "invalid mode"
+          assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == source, "wrong checkout"
+          # Read the exact committed blob, never follow a model-supplied path or symlink.
+          raw = subprocess.check_output(["git", "show", source + ":experiments/dw854/predictor.py"])
+          assert len(raw) <= 4096, "source too large"
+          root = ast.parse(raw.decode("utf-8"))
+          assert len(list(ast.walk(root))) <= 40, "AST too large"
+          assert len(root.body) == 1 and type(root.body[0]) is ast.FunctionDef, "expected a single function"
+          f = root.body[0]
+          a = f.args
+          assert f.name == "predict" and not f.decorator_list and f.returns is None and f.type_comment is None, "invalid function"
+          assert len(a.args) == 1 and a.args[0].arg == "x" and a.args[0].annotation is None, "expected predict(x)"
+          assert not (a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg or a.defaults or a.kw_defaults), "invalid parameters"
+          assert len(f.body) == 1 and type(f.body[0]) is ast.Return, "expected single return expression"
+
+          def evaluate(node, x, depth=0):
+              assert depth <= 8, "expression too deep"
+              if type(node) is ast.Constant and type(node.value) is int and abs(node.value) <= 1000:
+                  result = node.value
+              elif type(node) is ast.Name and node.id == "x" and type(node.ctx) is ast.Load:
+                  result = x
+              elif type(node) is ast.UnaryOp and type(node.op) in (ast.UAdd, ast.USub):
+                  value = evaluate(node.operand, x, depth + 1)
+                  result = value if type(node.op) is ast.UAdd else -value
+              elif type(node) is ast.BinOp and type(node.op) in (ast.Add, ast.Sub, ast.Mult):
+                  left, right = evaluate(node.left, x, depth + 1), evaluate(node.right, x, depth + 1)
+                  result = left + right if type(node.op) is ast.Add else left - right if type(node.op) is ast.Sub else left * right
+              else:
+                  raise ValueError("unsupported expression node: " + type(node).__name__)
+              assert abs(result) <= 1000000000, "arithmetic bound exceeded"
+              return result
+
+          xs = {"ci": [-3, 0, 3], "negative": [-10, -9, -8, -7, -6, -5, -4], "positive": [4, 5, 6, 7, 8, 9, 10]}[mode]
+          predicted = [evaluate(f.body[0].value, x) for x in xs]
+          expected = [x*x+x for x in xs]
+          errors = [abs(a-b) for a,b in zip(predicted, expected)]
+          report = dict(schema="codexia.dw854.predictor.v1", source_sha=source, run_id=int(os.environ["GITHUB_RUN_ID"]), run_attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]), mode=mode, inputs=xs, predicted=predicted, expected=expected, absolute_errors=errors, mae=sum(errors)/len(errors))
+          print(json.dumps(report, sort_keys=True))
+          if mode == "ci":
+              assert predicted == expected, "predictor differs from target on CI samples"
+          else:
+              Path(os.environ["RUNNER_TEMP"], "report.json").write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
+          PYTHON
+      - name: Upload evidence
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: codexia-unified-evidence
+          path: ${{ runner.temp }}/report.json
+          if-no-files-found: error
+          retention-days: 7

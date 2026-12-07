@@ -1,0 +1,11 @@
+# DW8.6.4B.2 — TDNR-02A bounded live synthesis
+
+A narrow foreground host for the existing synthesis Pack 1.0.0. It creates a distinct Work and binds exact source evidence, Pack, context material, source Work identity, transport and two existing conversation anchors. Source evidence is re-audited on every open. The old revoked grant and original Work are never renewed or mutated. The source scope is deliberately specific to the accepted TDNR-02A session.
+
+`prepare` creates a new session root, no remote actions. `start` requires the exact session digest prefix and durably records approval before any send. One SingleTurnGrant per role, at most two model sends, two-hour absolute expiry from preparation. The prior verified source turns establish the expected conversation anchors; Supervisor checks remote baseline before sending. Do not manually advance those conversations or run another owner. No GitHub, dispatch, publication or completion routes.
+
+`resume --previous-owner-stopped` requires the trusted operator to establish that original owner and Sender/Observer have stopped. Existing handoff permits only recovery of an existing receipt or finished verified journal, with bounded canonical history reads. Missing or ambiguous evidence is a stop, not permission to resend. A ledger without handoff is conservatively blocked. No automatic retry, grant renewal, or repair. An expired or revoked session permits existing receipt recovery but no new role send. Local owner lock is not a cross-root lock or proof of child quiescence. `revoke` is a between-invocations fence, not an asynchronous kill switch.
+
+`reviewed.json` is create-only, deterministic projection of both canonical results and verified per-turn receipts. Reopening after success does not send models or append events; changed output fails closed. Approval is semantic review, not scientific sign-off, publication authority, or WorkCompletion. Rejected/invalid output must be preserved, not replaced by an unapproved retry. Future publication and completion need distinct authority.
+
+Local tests simulate model transport and exercise real SQLite chronology. The live source identity and transport are checked on the operator host. The actual Supervisor and live context size have not been exercised by these new tests. No scientific computations are repeated.

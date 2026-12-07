@@ -155,6 +155,7 @@ def _event_payload(event: SimpleWorkEvent) -> dict[str, object]:
         "actor": event.actor,
         "text": event.text,
         "conversation_id": event.conversation_id,
+        "message_id": event.message_id,
         "worker_mode": (
             None if event.worker_mode is None else event.worker_mode.value
         ),

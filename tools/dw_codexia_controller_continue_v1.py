@@ -50,6 +50,19 @@ class ControllerTurnStore:
     def admit(self, *, project: str, predecessor: str, source: ChatCommandSource) -> None:
         # Commit the fence before an external send. Never implicitly retry.
         with self.registry._open() as db:
+            # Serialize this check with Worker continuation transitions. A
+            # status snapshot alone may become stale before this admission.
+            db.execute('BEGIN IMMEDIATE')
+            has_worker_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dw6_worker_continuation_v1'"
+            ).fetchone()
+            if has_worker_table:
+                worker = db.execute(
+                    'SELECT phase FROM dw6_worker_continuation_v1 WHERE project=? ORDER BY rowid DESC LIMIT 1',
+                    (project,),
+                ).fetchone()
+                if worker is not None and worker['phase'] in ('armed', 'send_admitted', 'worker_known'):
+                    raise ValueError('active or ambiguous Worker send; resolve before Controller interpretation')
             db.execute(
                 "INSERT INTO dw5_controller_turn_v1 "
                 "(project,predecessor_message_id,worker_message_id,worker_sha256,phase) "
@@ -97,7 +110,9 @@ def _prompt(source: ChatCommandSource, reason: str) -> str:
 
 
 def continue_controller(*, registry: DW5ProjectRegistry, client, project: str,
-                        reason: str, model: str = "gpt-6", effort: str = "high") -> dict:
+                        reason: str, model: str = "gpt-6", effort: str = "high",
+                        supervisor_file: str | None = None,
+                        auth_file: str | None = None) -> dict:
     binding = registry.require_ready(project)
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
         raise ValueError("explicit nonempty operator context is required (max 500)")
@@ -113,7 +128,7 @@ def continue_controller(*, registry: DW5ProjectRegistry, client, project: str,
     )
     if controller.message_id != expected:
         raise ValueError("controller frontier differs from durable registry; do NOT send")
-    source = ChatCommandSource(
+    source = ChatCommandSource.for_controller_observation(
         project=project, repo=binding.repo, workspace=binding.workspace,
         conversation_id=binding.worker_conversation,
         source_message_id=worker.message_id,
@@ -123,11 +138,29 @@ def continue_controller(*, registry: DW5ProjectRegistry, client, project: str,
             and previous["worker_message_id"] == source.source_message_id
             and previous["worker_sha256"] == source.source_sha256):
         raise ValueError("worker message already interpreted; do NOT resend")
-    store.admit(project=project, predecessor=controller.message_id, source=source)
-    response = client.send(
-        _prompt(source, reason), conversation=binding.controller_conversation,
-        model=model, reasoning_effort=effort, temporary=False,
-    )
+    if supervisor_file is not None:
+        if not auth_file:
+            raise ValueError("DW6 Supervisor requires the explicit CWA auth-file")
+        from tools.dw6_supervised_send_v1 import prepared_supervised_turn
+        with prepared_supervised_turn(
+            supervisor_file=supervisor_file, auth_file=auth_file, client=client,
+            chat_id=binding.controller_conversation,
+            expected_baseline=controller.message_id,
+            prompt=_prompt(source, reason), model=model, effort=effort,
+            registry_directory=registry.database.parent, role="controller",
+        ) as prepared:
+            store.admit(project=project, predecessor=controller.message_id, source=source)
+            response = prepared.bind_fence(
+                role="controller", registry=registry.database, project=project,
+                controller_id=controller.message_id, worker_id=worker.message_id,
+                worker_sha256=source.source_sha256,
+            ).execute(client).as_cwa_result()
+    else:
+        store.admit(project=project, predecessor=controller.message_id, source=source)
+        response = client.send(
+            _prompt(source, reason), conversation=binding.controller_conversation,
+            model=model, reasoning_effort=effort, temporary=False,
+        )
     identity = getattr(response, "conversation", None)
     cid = getattr(identity, "conversation_id", None)
     mid = getattr(identity, "message_id", None)

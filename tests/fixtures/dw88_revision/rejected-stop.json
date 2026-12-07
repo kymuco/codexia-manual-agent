@@ -1,0 +1,275 @@
+{
+  "schema": "codexia.dw88.goal-planning.v1",
+  "session_sha256": "889e4ea8cc3fe407879f04c181846fe6379287905d6ebebb4f06e5545e428c22",
+  "program_sha256": "8dcedbadf12a39515db79ba59cae5c558a9ef2c459d1a94b573c0e3516728ddd",
+  "request_sha256": "3c2eff8b4e5f9891bf56f661d0fe81e0f3f0d3a63d3c3e2ba4fd1abcabde1ab4",
+  "reason": "review_rejected",
+  "error": null,
+  "result": {
+    "proposal": {
+      "request_sha256": "3c2eff8b4e5f9891bf56f661d0fe81e0f3f0d3a63d3c3e2ba4fd1abcabde1ab4",
+      "decision": "propose",
+      "hypothesis": "The frozen AR-DIAG-01 joint selector, with thresholds [0.003479057439011196, 0.02794966294833584, 0.2836547077782265], will distinguish target-0.8 from clean and input-0.8 within continuous, non-resetting streams. After 192 settling samples, target recall must be >=0.7 and negative FPR <=0.2 separately by mode and schedule. At every regime boundary, the selector must correctly identify the destination mode at both offsets 192 and 256 for at least 2 of 3 seeds. Target-segment adaptive MAE must be <=0.8 times low MAE and <=1.1 times high MAE; improvement over low must occur on at least 2 seeds per schedule. Negative-segment and transition-window adaptive MAE must each remain <=1.1 times corresponding low MAE. Failure of any prespecified gate falsifies the compound hypothesis. No threshold changes, selective exclusions or post-result schedule revisions are permitted.",
+      "rationale": "Use two distinct continuous 4096-sample schedules, independently repeated on seeds 409, 410 and 411. Schedule A tests clean-to-target detection, direct target-to-input rejection, immediate input-to-target reacquisition and eventual target-to-clean recovery. Schedule B reverses the initial exposure order, places a minimum-length target segment after input noise, tests target-to-clean recovery and ends with target-to-input rejection. Repeated target episodes test whether prior adaptation causes hysteresis or delayed recovery. Segment boundaries are multiples of 64; all segments contain at least 512 samples. Preserve the original window=128, stride=64, warmup=256, settling=192 and frozen selector. Compute causal rolling decisions, per-boundary recovery, post-settling confusion counts and segment-level MAE against genuinely comparable fixed-low and fixed-high trajectories. Evaluate transition windows separately, report each seed and boundary, and apply all gates without averaging away individual failures.",
+      "limitations": "Synthetic regimes may not represent real nonstationarity. Only three seeds and two predetermined schedules limit generalizability; overlapping 128-sample windows are statistically dependent. Short segments leave relatively few post-settling decisions. Boundary windows may mix regimes, and adaptation state can confound detection with prediction quality. Causal feature availability and absence of future leakage require independent verification. Comparator trajectories must receive identical observations without resetting at boundaries. Resource feasibility is unresolved: adaptive, low and high as three independent full-length trajectories require 73728 model steps, exceeding the 49152-step bound. If equivalent valid comparator evidence cannot be obtained within that bound, stop as infeasible rather than omit a comparator or exceed the limit. No holdout, execution, publication, scientific validation or TDNR-02B authority is granted. Historical diagnostic_pass and policy_pass establish neither within-stream recovery nor generalization.",
+      "schedules": [
+        [
+          {
+            "mode": "clean",
+            "samples": 640
+          },
+          {
+            "mode": "target-0.8",
+            "samples": 768
+          },
+          {
+            "mode": "input-0.8",
+            "samples": 640
+          },
+          {
+            "mode": "target-0.8",
+            "samples": 896
+          },
+          {
+            "mode": "clean",
+            "samples": 1152
+          }
+        ],
+        [
+          {
+            "mode": "clean",
+            "samples": 512
+          },
+          {
+            "mode": "input-0.8",
+            "samples": 768
+          },
+          {
+            "mode": "target-0.8",
+            "samples": 512
+          },
+          {
+            "mode": "clean",
+            "samples": 768
+          },
+          {
+            "mode": "target-0.8",
+            "samples": 768
+          },
+          {
+            "mode": "input-0.8",
+            "samples": 768
+          }
+        ]
+      ]
+    },
+    "review": {
+      "request_sha256": "3c2eff8b4e5f9891bf56f661d0fe81e0f3f0d3a63d3c3e2ba4fd1abcabde1ab4",
+      "worker_sha256": "2113d6c9d49e4d110b170a3381153c9a9cb9de6044102b57c634c281c1d56ace",
+      "protocol_sha256": "0e29a3eb39a569b452a46f89085023b25b926c50f3f8249d467cb48574c27bb2",
+      "decision": "reject",
+      "rationale": "The design is falsifiable, preserves frozen thresholds, covers target entry and exit including both required direct transition directions, and appropriately separates steady-state and transition evaluation. However, its mandatory comparison is infeasible under the stated resource bound: 2 schedules \u00d7 3 seeds \u00d7 4096 samples \u00d7 3 independent adaptive/low/high trajectories = 73728 model steps, exceeding the 49152-step ceiling by 24576. The protocol supplies no demonstrated equivalent method for obtaining all three causally comparable trajectories within budget. Its instruction to stop if infeasible prevents unauthorized execution but does not resolve this design defect. Additionally, causal ordering of prediction, observation, feature calculation and selector switching is insufficiently specified to exclude same-step target leakage. Generator implementation and RNG independence remain unverified, and sustained recovery lacks an operational definition. The proposed gates and historical stationary results cannot compensate for these gaps. Reject pending a separately authorized, feasible protocol revision; no execution, retuning, publication or TDNR-02B authority is granted."
+    },
+    "compiled_protocol": {
+      "schema": "codexia.dw88.goal-protocol.v1",
+      "goal": "Test whether the frozen AR-DIAG-01 joint selector can follow changing noise regimes within one continuous stream without sacrificing its prior advantages. Design a falsifiable exploratory protocol; do not execute it.",
+      "request_sha256": "3c2eff8b4e5f9891bf56f661d0fe81e0f3f0d3a63d3c3e2ba4fd1abcabde1ab4",
+      "proposal_sha256": "4f2e7233e2275d7661b416dc3ed182c91abfb44f55a95c5075d1fe6d8b5b53eb",
+      "basis_sha256": "dcacd853d2d6f3c7b0e45c02ef05aa6bc8725f63a1a28ab8ed9e5698f0de989d",
+      "predecessor_result_sha256": "47d40b5236da63ba85607a4358990ebb66daa4ae789829a72a9cd3b05a3d1dfc",
+      "frozen_source": "fc4823b96e3c8c065952485a5765a01a67ce3001",
+      "selector": {
+        "candidate": "joint",
+        "thresholds": [
+          0.003479057439011196,
+          0.02794966294833584,
+          0.2836547077782265
+        ],
+        "alphas": [
+          0.001,
+          0.1
+        ],
+        "window": 128,
+        "stride": 64,
+        "warmup": 256
+      },
+      "seeds": [
+        409,
+        410,
+        411
+      ],
+      "schedules": [
+        [
+          {
+            "mode": "clean",
+            "start": 0,
+            "end": 640,
+            "steady_start": 256
+          },
+          {
+            "mode": "target-0.8",
+            "start": 640,
+            "end": 1408,
+            "steady_start": 832
+          },
+          {
+            "mode": "input-0.8",
+            "start": 1408,
+            "end": 2048,
+            "steady_start": 1600
+          },
+          {
+            "mode": "target-0.8",
+            "start": 2048,
+            "end": 2944,
+            "steady_start": 2240
+          },
+          {
+            "mode": "clean",
+            "start": 2944,
+            "end": 4096,
+            "steady_start": 3136
+          }
+        ],
+        [
+          {
+            "mode": "clean",
+            "start": 0,
+            "end": 512,
+            "steady_start": 256
+          },
+          {
+            "mode": "input-0.8",
+            "start": 512,
+            "end": 1280,
+            "steady_start": 704
+          },
+          {
+            "mode": "target-0.8",
+            "start": 1280,
+            "end": 1792,
+            "steady_start": 1472
+          },
+          {
+            "mode": "clean",
+            "start": 1792,
+            "end": 2560,
+            "steady_start": 1984
+          },
+          {
+            "mode": "target-0.8",
+            "start": 2560,
+            "end": 3328,
+            "steady_start": 2752
+          },
+          {
+            "mode": "input-0.8",
+            "start": 3328,
+            "end": 4096,
+            "steady_start": 3520
+          }
+        ]
+      ],
+      "model_steps": 49152,
+      "generator_contract": "one continuous clean sinusoidal stream and continuous independent input/target noise arrays from frozen RNG components; mask by schedule; compute observed input delta across boundaries; no resets; no mode labels to predictor/selector; generator implementation requires separate review",
+      "evaluation_contract": "per schedule and seed; target vs negative steady decisions after 192 samples settling; score MAE to clean target, grouped by schedule and mode with equal seed weights; transition MAE on first 192 samples of each noninitial segment per transition direction; require gates per schedule and each present transition direction, target improves >=2 seeds in each schedule; for each individual boundary, require correct binary selector decisions at offsets 192 and 256 in at least two of three seeds; report first correct decision and sustained recovery; no missing denominators or zero baseline acceptance; no retuning",
+      "gate": {
+        "target_recall_min": 0.7,
+        "negative_fpr_max": 0.2,
+        "target_mae_low_ratio_max": 0.8,
+        "target_mae_high_ratio_max": 1.1,
+        "negative_mae_low_ratio_max": 1.1,
+        "transition_mae_low_ratio_max": 1.1,
+        "target_seed_improvement_min": 2,
+        "recovery_seed_min_per_boundary": 2,
+        "recovery_correct_offsets": [
+          192,
+          256
+        ]
+      },
+      "hypothesis": "The frozen AR-DIAG-01 joint selector, with thresholds [0.003479057439011196, 0.02794966294833584, 0.2836547077782265], will distinguish target-0.8 from clean and input-0.8 within continuous, non-resetting streams. After 192 settling samples, target recall must be >=0.7 and negative FPR <=0.2 separately by mode and schedule. At every regime boundary, the selector must correctly identify the destination mode at both offsets 192 and 256 for at least 2 of 3 seeds. Target-segment adaptive MAE must be <=0.8 times low MAE and <=1.1 times high MAE; improvement over low must occur on at least 2 seeds per schedule. Negative-segment and transition-window adaptive MAE must each remain <=1.1 times corresponding low MAE. Failure of any prespecified gate falsifies the compound hypothesis. No threshold changes, selective exclusions or post-result schedule revisions are permitted.",
+      "limitations": "Synthetic regimes may not represent real nonstationarity. Only three seeds and two predetermined schedules limit generalizability; overlapping 128-sample windows are statistically dependent. Short segments leave relatively few post-settling decisions. Boundary windows may mix regimes, and adaptation state can confound detection with prediction quality. Causal feature availability and absence of future leakage require independent verification. Comparator trajectories must receive identical observations without resetting at boundaries. Resource feasibility is unresolved: adaptive, low and high as three independent full-length trajectories require 73728 model steps, exceeding the 49152-step bound. If equivalent valid comparator evidence cannot be obtained within that bound, stop as infeasible rather than omit a comparator or exceed the limit. No holdout, execution, publication, scientific validation or TDNR-02B authority is granted. Historical diagnostic_pass and policy_pass establish neither within-stream recovery nor generalization.",
+      "execution_authorized": false,
+      "publication_authorized": false,
+      "scientific_validity_verified": false,
+      "work_completion": false,
+      "holdout": false,
+      "tdnr02b": false,
+      "protocol_sha256": "0e29a3eb39a569b452a46f89085023b25b926c50f3f8249d467cb48574c27bb2"
+    },
+    "receipts": [
+      {
+        "request_id": "ca1a2cca-8fea-414f-809f-ed54c36e654c",
+        "request_digest": "2871087c4302772a71f01c2a5bea6086abe0503a6897007d76da46912087d722",
+        "grant_digest": "f669a1297dc57bb3cf8759d415c076072340edc21f29f3c867ab304ff8dd0b94",
+        "outcome_id": "f25178cc-27ab-4e37-b026-6dc1fd4b8ea8",
+        "turn": {
+          "conversation_id": "6b11a73c-0c3c-83eb-aa75-94774867a053",
+          "parent_message_id": "de4d52f3-58dd-4be8-b990-fa113558000c",
+          "user_message_id": "d364bb0c-a2b6-46e0-8e74-4a7b9cc016f2",
+          "assistant_message_id": "65ea1695-4ede-4528-ba2e-d5784cbac82c",
+          "prompt_sha256": "5e0e52ce2284bfbb0afcb531ca9da53ebb6eb3649f33c786a09e1bb74af1f123",
+          "response_sha256": "2113d6c9d49e4d110b170a3381153c9a9cb9de6044102b57c634c281c1d56ace",
+          "response_text": "<escape>{\n  \"request_sha256\": \"3c2eff8b4e5f9891bf56f661d0fe81e0f3f0d3a63d3c3e2ba4fd1abcabde1ab4\",\n  \"decision\": \"propose\",\n  \"hypothesis\": \"The frozen AR-DIAG-01 joint selector, with thresholds [0.003479057439011196, 0.02794966294833584, 0.2836547077782265], will distinguish target-0.8 from clean and input-0.8 within continuous, non-resetting streams. After 192 settling samples, target recall must be >=0.7 and negative FPR <=0.2 separately by mode and schedule. At every regime boundary, the selector must correctly identify the destination mode at both offsets 192 and 256 for at least 2 of 3 seeds. Target-segment adaptive MAE must be <=0.8 times low MAE and <=1.1 times high MAE; improvement over low must occur on at least 2 seeds per schedule. Negative-segment and transition-window adaptive MAE must each remain <=1.1 times corresponding low MAE. Failure of any prespecified gate falsifies the compound hypothesis. No threshold changes, selective exclusions or post-result schedule revisions are permitted.\",\n  \"rationale\": \"Use two distinct continuous 4096-sample schedules, independently repeated on seeds 409, 410 and 411. Schedule A tests clean-to-target detection, direct target-to-input rejection, immediate input-to-target reacquisition and eventual target-to-clean recovery. Schedule B reverses the initial exposure order, places a minimum-length target segment after input noise, tests target-to-clean recovery and ends with target-to-input rejection. Repeated target episodes test whether prior adaptation causes hysteresis or delayed recovery. Segment boundaries are multiples of 64; all segments contain at least 512 samples. Preserve the original window=128, stride=64, warmup=256, settling=192 and frozen selector. Compute causal rolling decisions, per-boundary recovery, post-settling confusion counts and segment-level MAE against genuinely comparable fixed-low and fixed-high trajectories. Evaluate transition windows separately, report each seed and boundary, and apply all gates without averaging away individual failures.\",\n  \"limitations\": \"Synthetic regimes may not represent real nonstationarity. Only three seeds and two predetermined schedules limit generalizability; overlapping 128-sample windows are statistically dependent. Short segments leave relatively few post-settling decisions. Boundary windows may mix regimes, and adaptation state can confound detection with prediction quality. Causal feature availability and absence of future leakage require independent verification. Comparator trajectories must receive identical observations without resetting at boundaries. Resource feasibility is unresolved: adaptive, low and high as three independent full-length trajectories require 73728 model steps, exceeding the 49152-step bound. If equivalent valid comparator evidence cannot be obtained within that bound, stop as infeasible rather than omit a comparator or exceed the limit. No holdout, execution, publication, scientific validation or TDNR-02B authority is granted. Historical diagnostic_pass and policy_pass establish neither within-stream recovery nor generalization.\",\n  \"schedules\": [\n    [\n      {\"mode\": \"clean\", \"samples\": 640},\n      {\"mode\": \"target-0.8\", \"samples\": 768},\n      {\"mode\": \"input-0.8\", \"samples\": 640},\n      {\"mode\": \"target-0.8\", \"samples\": 896},\n      {\"mode\": \"clean\", \"samples\": 1152}\n    ],\n    [\n      {\"mode\": \"clean\", \"samples\": 512},\n      {\"mode\": \"input-0.8\", \"samples\": 768},\n      {\"mode\": \"target-0.8\", \"samples\": 512},\n      {\"mode\": \"clean\", \"samples\": 768},\n      {\"mode\": \"target-0.8\", \"samples\": 768},\n      {\"mode\": \"input-0.8\", \"samples\": 768}\n    ]\n  ]\n}</escape>",
+          "finish_reason": "stop"
+        }
+      },
+      {
+        "request_id": "726c4851-4e82-4730-a507-b7cad9826aec",
+        "request_digest": "9e273322560718cca30e045cb8d0a5241bb8b1676327e91fd2ff5f1faeed481c",
+        "grant_digest": "0e46ea5e52c3a2f2734db7b734ee99d99d04e0b9f2e884f287af9468813f6b9e",
+        "outcome_id": "dc0a7f71-e5a5-4b29-a55a-2b8b758c913c",
+        "turn": {
+          "conversation_id": "6b11a749-17e4-83ed-8639-2cbeb10ce6a1",
+          "parent_message_id": "03895c2f-e3c1-4bd0-b4b5-759617119b8c",
+          "user_message_id": "941da9ae-46d8-47b1-81b2-a6dc23fb71b7",
+          "assistant_message_id": "7b5a0cd0-3acc-4b94-972d-f893fb086902",
+          "prompt_sha256": "22ca0cd2877834d848f7acdc094243ac1d5de78e76c6b19d01500911ef765af1",
+          "response_sha256": "0f3edfb6ffbf5277c31f4a7f7ac67a638403934720526d6c760cdeabca6f3820",
+          "response_text": "<escape>{\n  \"request_sha256\": \"3c2eff8b4e5f9891bf56f661d0fe81e0f3f0d3a63d3c3e2ba4fd1abcabde1ab4\",\n  \"worker_sha256\": \"2113d6c9d49e4d110b170a3381153c9a9cb9de6044102b57c634c281c1d56ace\",\n  \"protocol_sha256\": \"0e29a3eb39a569b452a46f89085023b25b926c50f3f8249d467cb48574c27bb2\",\n  \"decision\": \"reject\",\n  \"rationale\": \"The design is falsifiable, preserves frozen thresholds, covers target entry and exit including both required direct transition directions, and appropriately separates steady-state and transition evaluation. However, its mandatory comparison is infeasible under the stated resource bound: 2 schedules \u00d7 3 seeds \u00d7 4096 samples \u00d7 3 independent adaptive/low/high trajectories = 73728 model steps, exceeding the 49152-step ceiling by 24576. The protocol supplies no demonstrated equivalent method for obtaining all three causally comparable trajectories within budget. Its instruction to stop if infeasible prevents unauthorized execution but does not resolve this design defect. Additionally, causal ordering of prediction, observation, feature calculation and selector switching is insufficiently specified to exclude same-step target leakage. Generator implementation and RNG independence remain unverified, and sustained recovery lacks an operational definition. The proposed gates and historical stationary results cannot compensate for these gaps. Reject pending a separately authorized, feasible protocol revision; no execution, retuning, publication or TDNR-02B authority is granted.\"\n}</escape>",
+          "finish_reason": "stop"
+        }
+      }
+    ],
+    "work_id": "edea595b-3f67-4b98-9cf6-ff20db871a56",
+    "pack_digest": "95cf67ba37088c2e697b860004da001119b75de773713e7447b8c76e0e4cd0ae",
+    "admitted_for_execution": false
+  },
+  "native": {
+    "program_digest": "8dcedbadf12a39515db79ba59cae5c558a9ef2c459d1a94b573c0e3516728ddd",
+    "revoked": true,
+    "expired": false,
+    "allocated_sends": 2,
+    "send_admissions": 2,
+    "children": [
+      [
+        "plan",
+        "edea595b-3f67-4b98-9cf6-ff20db871a56",
+        2
+      ]
+    ],
+    "turns": [
+      [
+        "plan",
+        "badc175f47bb6d0099a8d30dfaf29c59c43828f65c915de26767e3c682332fb3",
+        "ca1a2cca-8fea-414f-809f-ed54c36e654c",
+        "f669a1297dc57bb3cf8759d415c076072340edc21f29f3c867ab304ff8dd0b94",
+        1
+      ],
+      [
+        "plan",
+        "1053f11efdd5893a8681f6c106e653d0d07817ea69c3ed7a5c060e463668adbc",
+        "726c4851-4e82-4730-a507-b7cad9826aec",
+        "0e46ea5e52c3a2f2734db7b734ee99d99d04e0b9f2e884f287af9468813f6b9e",
+        1
+      ]
+    ],
+    "capability_authorized": false
+  },
+  "execution_authorized": false,
+  "publication_authorized": false,
+  "scientific_validity_verified": false,
+  "work_completion": false,
+  "max_dispatches": 0,
+  "stop_sha256": "94e23898fc79bcee2a589c3378fc49a4e4a915783605bbf3658f07ce6100c623"
+}

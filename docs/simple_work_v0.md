@@ -9,6 +9,27 @@ process-local Temporary Codexia mode for disposable work.
 The user should be able to give one short request and then leave Codexia alone
 until the work is finished or Codexia genuinely needs the user.
 
+## Persistent worker dispatch evidence
+
+Before calling the provider, Simple Work atomically records a
+`worker_dispatch_started` intent bound to the work, current worker conversation,
+and exact dispatch text. This is an admission fence, not proof that the provider
+received the request. The durable status is `reconcile_required` while this
+intent is outstanding; it describes uncertainty, not a confirmed failure.
+An interrupted process or ambiguous provider error leaves
+the turn requiring reconciliation; restarting does not authorize another send.
+Only a structured canonical preflight rejection that explicitly says no write
+could have been submitted can record `worker_dispatch_not_sent` and retain the
+ordinary busy behavior. An error message alone is not proof of a safe retry.
+
+When the provider supplies a worker message ID, it is stored with the worker
+event. Reconciliation requires a unique previous assistant anchor, the exact
+dispatch after that anchor, and a current final assistant whose message ID and
+`stop` finish reason agree with the canonical status. Historical events without
+an ID can use a unique exact text anchor; a missing or ambiguous anchor remains
+unresolved. A first dispatch without a known conversation ID cannot be recovered
+by this mechanism. These records do not grant external execution authority.
+
 ## Selectable saved Codexia chats
 
 Codexia is not created per task. The local database owns a small registry of

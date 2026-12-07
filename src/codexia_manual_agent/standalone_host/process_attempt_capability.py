@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -134,6 +136,7 @@ class DurableStandaloneProcessCapabilityPort:
         attempt_store: SqliteStandaloneProcessAttemptStore,
         actor: str = "local-human",
         reason: str | None = None,
+        approved_shell_request: tuple[str, dict[str, Any]] | None = None,
     ) -> None:
         if not isinstance(binding, CapabilityBinding):
             raise TypeError("binding must be CapabilityBinding")
@@ -155,6 +158,18 @@ class DurableStandaloneProcessCapabilityPort:
         if reason is not None and not isinstance(reason, str):
             raise TypeError("reason must be text or None")
 
+        # Host-supplied exact scope only; never infer shell authority from argv.
+        if approved_shell_request is not None:
+            if (
+                not approved
+                or type(approved_shell_request) is not tuple
+                or len(approved_shell_request) != 2
+                or not isinstance(approved_shell_request[0], str)
+                or not approved_shell_request[0].strip()
+                or type(approved_shell_request[1]) is not dict
+            ):
+                raise ValueError("Invalid explicit approved shell request scope")
+        self._approved_shell_request = deepcopy(approved_shell_request)
         self._workspace = Path(workspace)
         self._binding = binding
         self._approved = approved
@@ -177,12 +192,26 @@ class DurableStandaloneProcessCapabilityPort:
             request,
             self._binding,
         )
+        shell_kwargs = {}
+        if self._approved_shell_request is not None:
+            from codexia_manual_agent.execution.process_contained import POWERSHELL_PROFILE
+
+            expected_work, expected_parameters = self._approved_shell_request
+            need = request.need.need
+            if (
+                need.work_id != expected_work
+                or json.dumps(need.to_dict()["parameters"], sort_keys=True, allow_nan=False)
+                != json.dumps(expected_parameters, sort_keys=True, allow_nan=False)
+            ):
+                raise StandaloneProcessHostError("Explicit shell request scope mismatch")
+            shell_kwargs = {"shell_profile": POWERSHELL_PROFILE}
         proposal = prepare_process_proposal(
             workspace=self._workspace,
             argv=argv,
             cwd=cwd,
             limits=limits,
             summary=f"Gen2 CapabilityNeed {request.need.need.need_id}",
+            **shell_kwargs,
         )
         authority = LocalApprovalAuthority()
         receipt = authority.decide(

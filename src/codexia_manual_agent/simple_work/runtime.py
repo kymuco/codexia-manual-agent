@@ -26,7 +26,6 @@ _TO_HUMAN = "К ПОЛЬЗОВАТЕЛЮ:"
 _DONE = "ГОТОВО:"
 _TEMP_WORKER = "ВРЕМЕННЫЙ WORKER:"
 _PERSISTENT_WORKER = "ПОСТОЯННЫЙ WORKER:"
-_CHATGPT_TURN_TIMEOUT = "CHATGPT_TURN_TIMEOUT"
 _SANDBOX_ARTIFACT_RE = re.compile(r"sandbox:/mnt/data/([^\s)]+)")
 
 
@@ -268,8 +267,8 @@ class SimpleWorkRuntime:
             session = session.updated(status=SimpleWorkStatus.RECONCILE_REQUIRED)
             self.store.save(session)
 
-        worker_text = self._canonical_reconciled_worker_text(session)
-        if worker_text is None:
+        worker_result = self._canonical_reconciled_worker_text(session)
+        if worker_result is None:
             repaired = self._repair_provisional_reconcile(session, codexia)
             if repaired is None:
                 return SimpleWorkRunResult(
@@ -290,8 +289,9 @@ class SimpleWorkRuntime:
             session,
             codexia,
             mode=WorkerMode.PERSISTENT,
-            worker_text=worker_text,
+            worker_text=worker_result[0],
             worker_conversation_id=session.worker_conversation_id,
+            worker_message_id=worker_result[1],
         )
         if session.status is not SimpleWorkStatus.READY:
             return SimpleWorkRunResult(
@@ -490,7 +490,16 @@ class SimpleWorkRuntime:
                 )
                 worker_text = worker_response.text
                 worker_conversation_id = None
+                worker_message_id = None
             else:
+                if not self.store.claim_persistent_worker_dispatch(session, worker_prompt):
+                    # Another runner, a prior interrupted dispatch, or a stale
+                    # snapshot is not permission to send again.
+                    return SimpleWorkRunResult(
+                        session=self.store.load(session.work_id),
+                        codexia=codexia,
+                        stop="reconcile_required",
+                    )
                 try:
                     worker_response = self.provider.send(
                         ProviderRequest(
@@ -508,16 +517,20 @@ class SimpleWorkRuntime:
                     if _is_conversation_not_completed(exc):
                         # CWA rejected the write at preflight: nothing was submitted.
                         # Keep the next worker message intact so a later resume is safe.
+                        if not self.store.release_unsubmitted_worker_dispatch(session):
+                            return SimpleWorkRunResult(
+                                session=self.store.load(session.work_id),
+                                codexia=codexia,
+                                stop="reconcile_required",
+                            )
                         return SimpleWorkRunResult(
-                            session=session,
+                            session=self.store.load(session.work_id),
                             codexia=codexia,
                             stop="worker_busy",
                         )
-                    if not _is_chatgpt_turn_timeout(exc):
-                        raise
-
-                    # A turn timeout can happen after submit. Persist the exact
-                    # attempted dispatch and never grant retry authority.
+                    # Any other provider failure may have occurred after submit.
+                    # Persist the exact attempted dispatch and never grant retry
+                    # authority based only on an exception string.
                     self.store.append_event(
                         work_id=session.work_id,
                         actor="codexia_to_worker",
@@ -525,21 +538,27 @@ class SimpleWorkRuntime:
                         conversation_id=session.worker_conversation_id,
                         worker_mode=mode,
                     )
-                    session = session.updated(
-                        status=SimpleWorkStatus.RECONCILE_REQUIRED
-                    )
-                    self.store.save(session)
+                    # The claim already set this status atomically. Reload it
+                    # rather than overwriting any concurrent human state.
+                    session = self.store.load(session.work_id)
+                    if session.status is not SimpleWorkStatus.RECONCILE_REQUIRED:
+                        return SimpleWorkRunResult(
+                            session=session,
+                            codexia=codexia,
+                            stop="reconcile_required",
+                        )
 
                     # First-turn timeouts cannot be recovered because no durable
                     # worker conversation identity is known yet.
-                    worker_text = self._canonical_reconciled_worker_text(session)
-                    if worker_text is None:
+                    worker_result = self._canonical_reconciled_worker_text(session)
+                    if worker_result is None:
                         return SimpleWorkRunResult(
                             session=session,
                             codexia=codexia,
                             stop="reconcile_required",
                         )
                     worker_conversation_id = session.worker_conversation_id
+                    worker_text, worker_message_id = worker_result
                 else:
                     worker_conversation_id = _conversation_id(worker_response)
                     if session.worker_conversation_id is not None:
@@ -555,6 +574,11 @@ class SimpleWorkRuntime:
                         worker_mode=mode,
                     )
                     worker_text = worker_response.text
+                    worker_message_id = (
+                        worker_response.conversation.message_id
+                        if worker_response.conversation is not None
+                        else None
+                    )
 
             session, codexia = self._record_worker_and_continue(
                 session,
@@ -562,6 +586,7 @@ class SimpleWorkRuntime:
                 mode=mode,
                 worker_text=worker_text,
                 worker_conversation_id=worker_conversation_id,
+                worker_message_id=worker_message_id,
             )
             remaining -= 1
 
@@ -615,6 +640,7 @@ class SimpleWorkRuntime:
         mode: WorkerMode,
         worker_text: str,
         worker_conversation_id: str | None,
+        worker_message_id: str | None = None,
     ) -> tuple[SimpleWorkSession, SimpleCodexiaSession]:
         next_worker_turn = session.worker_turns + 1
         self.store.append_event(
@@ -623,6 +649,7 @@ class SimpleWorkRuntime:
             text=worker_text,
             conversation_id=worker_conversation_id,
             worker_mode=mode,
+            message_id=worker_message_id,
         )
 
         artifacts: tuple[SimpleWorkArtifact, ...] = ()
@@ -672,7 +699,7 @@ class SimpleWorkRuntime:
             return None
         tail = history[-1]
         if (
-            tail.actor != "codexia_to_worker"
+            tail.actor not in {"codexia_to_worker", "worker_dispatch_started"}
             or tail.worker_mode is not WorkerMode.PERSISTENT
         ):
             return None
@@ -681,7 +708,7 @@ class SimpleWorkRuntime:
     def _canonical_reconciled_worker_text(
         self,
         session: SimpleWorkSession,
-    ) -> str | None:
+    ) -> tuple[str, str] | None:
         dispatch = self._pending_persistent_dispatch(session)
         if dispatch is None:
             return None
@@ -716,35 +743,27 @@ class SimpleWorkRuntime:
 
         # Visible text can exist while ChatGPT is still generating. Reconciliation
         # may consume only canonical finality, never an in-progress assistant body.
-        if status.status != "completed":
+        if (status.status != "completed" or not status.message_id
+                or status.finish_reason != "stop"):
             return None
 
         anchor_indices = [
             index
             for index, message in enumerate(messages)
-            if message.role == "assistant" and message.text == previous_worker.text
+            if message.role == "assistant" and (
+                message.message_id == previous_worker.message_id
+                if previous_worker.message_id
+                else message.text == previous_worker.text
+            )
         ]
-        if anchor_indices:
-            anchor = anchor_indices[-1]
-            matching_dispatches = [
-                index
-                for index, message in enumerate(messages)
-                if (
-                    index > anchor
-                    and message.role == "user"
-                    and message.text == dispatch.text
-                )
-            ]
-        else:
-            # A rich/writing-block assistant response can be normalized differently
-            # between the live response and later canonical history. In that case
-            # exact dispatch text is still sufficient only when it is globally
-            # unique on the current branch.
-            matching_dispatches = [
-                index
-                for index, message in enumerate(messages)
-                if message.role == "user" and message.text == dispatch.text
-            ]
+        if len(anchor_indices) != 1:
+            return None
+        anchor = anchor_indices[0]
+        matching_dispatches = [
+            index
+            for index, message in enumerate(messages)
+            if index > anchor and message.role == "user" and message.text == dispatch.text
+        ]
         if len(matching_dispatches) != 1:
             return None
         dispatch_index = matching_dispatches[0]
@@ -760,27 +779,12 @@ class SimpleWorkRuntime:
         if not assistants:
             return None
 
-        if status.message_id is not None:
-            finalized = [
-                message
-                for message in assistants
-                if message.message_id == status.message_id
-            ]
-            if len(finalized) != 1:
-                return None
-            return finalized[0].text
-
-        # Compatibility fallback: canonical completion can occasionally omit the
-        # status message id, but an explicit assistant finish reason still proves
-        # that the visible assistant body is final.
-        finalized = [
-            message
-            for message in assistants
-            if message.finish_reason is not None
-        ]
-        if len(finalized) != 1:
+        final = messages[-1] if messages else None
+        if (final is None or final.role != "assistant"
+                or final.message_id != status.message_id
+                or final.finish_reason != "stop" or not final.text.strip()):
             return None
-        return finalized[0].text
+        return final.text, final.message_id
 
     def _repair_provisional_reconcile(
         self,
@@ -800,7 +804,7 @@ class SimpleWorkRuntime:
         """
 
         tail = self._pending_persistent_dispatch(session)
-        if tail is None:
+        if tail is None or tail.actor != "codexia_to_worker":
             return None
         conversation_id = tail.conversation_id or session.worker_conversation_id
         if not conversation_id:
@@ -824,6 +828,10 @@ class SimpleWorkRuntime:
 
         history = self.store.history(session.work_id)
         if len(history) < 3 or history[-1].event_id != tail.event_id:
+            return None
+        if history[-2].actor == "worker_dispatch_started":
+            # Historical provisional repair cannot retire a new, explicitly
+            # fenced dispatch merely because it is absent from a read snapshot.
             return None
 
         partial_worker_index = None
@@ -1203,12 +1211,15 @@ def _validate_cycles(value: int) -> None:
         raise ValueError("max_cycles must be a positive integer")
 
 
-def _is_chatgpt_turn_timeout(exc: ProviderError) -> bool:
-    return _CHATGPT_TURN_TIMEOUT in str(exc)
-
-
 def _is_conversation_not_completed(exc: ProviderError) -> bool:
-    return "CANONICAL_CONVERSATION_NOT_COMPLETED" in str(exc)
+    cause = exc.__cause__
+    return (
+        cause is not None
+        and getattr(cause, "failure_kind", None) == "CANONICAL_CONVERSATION_NOT_COMPLETED"
+        and getattr(cause, "request_stage", None) == "browser_owned_write_preflight"
+        and getattr(cause, "write_may_have_been_submitted", None) is False
+        and getattr(cause, "reconciliation_required", None) is False
+    )
 
 
 def _worker_prompt(text: str) -> str:

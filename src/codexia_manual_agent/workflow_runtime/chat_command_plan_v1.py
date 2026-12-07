@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import UUID
 
@@ -31,6 +31,9 @@ PACK_ID = "codexia:chat-command-interpret-pack"
 ROLE_ID = "codexia:chat-command-interpreter"
 VERSION = "1.0.0"
 MAX_SOURCE = 10_000
+MAX_SOURCE_JSON = 15_000
+MAX_OBSERVATION_SOURCE = 32_768
+MAX_OBSERVATION_JSON = 65_536
 MAX_STEPS = 8
 MAX_COMMAND = 6_000
 MAX_COMMANDS_TOTAL = 12_000
@@ -118,15 +121,19 @@ class ChatCommandSource:
     source_text: str
     source_sha256: str
     workspace: str
+    _controller_observation: InitVar[bool] = False
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _controller_observation: bool) -> None:
+        if type(_controller_observation) is not bool:
+            raise ValueError("observation mode must be boolean")
         if not _PROJECT.fullmatch(self.project):
             raise ValueError("project label invalid")
         if not _REPO.fullmatch(self.repo) or ".." in self.repo:
             raise ValueError("repo identity invalid")
         _uuid(self.conversation_id)
         _uuid(self.source_message_id)
-        _bounded(self.source_text, "source_text", MAX_SOURCE)
+        _bounded(self.source_text, "source_text",
+                 MAX_OBSERVATION_SOURCE if _controller_observation else MAX_SOURCE)
         if type(self.source_sha256) is not str or self.source_sha256 != _sha(self.source_text):
             raise ValueError("source assistant message SHA mismatch")
         _bounded(self.workspace, "workspace", 400)
@@ -135,7 +142,18 @@ class ChatCommandSource:
             or PureWindowsPath(self.workspace).is_absolute()
         ):
             raise ValueError("workspace must be an absolute path")
-        if len(self.to_json()) > 15_000:
+        limit = MAX_OBSERVATION_JSON if _controller_observation else MAX_SOURCE_JSON
+        if len(self.to_json()) > limit:
+            raise ValueError("source Work objective exceeds bounded size")
+
+    @classmethod
+    def for_controller_observation(cls, **fields) -> ChatCommandSource:
+        """Exact source for turn interpretation, never a larger shell Work budget."""
+        return cls(**fields, _controller_observation=True)
+
+    def require_command_budget(self) -> None:
+        _bounded(self.source_text, "source_text", MAX_SOURCE)
+        if len(self.to_json()) > MAX_SOURCE_JSON:
             raise ValueError("source Work objective exceeds bounded size")
 
     @classmethod
@@ -249,6 +267,9 @@ class CommandPlan:
         )
         if plan.source_sha256 != source.source_sha256:
             raise ValueError("plan refers to a different assistant message")
+        if plan.decision == "commands":
+            # Controller observation mode cannot widen the shell/Work boundary.
+            source.require_command_budget()
         return plan
 
     @property
