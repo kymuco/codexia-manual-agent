@@ -18,7 +18,7 @@ from codexia_manual_agent.workflow_orchestration import project_durable_work_yie
 from tools import dw85_standalone_driver_v1 as rt, dw89_program_v1 as j
 from tools import dw92a_native_smoke_cli_v1 as native, dw92b_execution_cli_v1 as dev
 
-from tools import dw92d_adaptive_session_v1 as adaptive, dw92d_research_session_v1 as research, dw92d_project_execution_v1 as project_exec
+from tools import dw92d_adaptive_session_v1 as adaptive, dw92d_research_session_v1 as research, dw92d_project_execution_v1 as project_exec, dw92e_developer_session_v2 as developer
 
 SCHEMA='codexia.dw92c.registry-entry.v1'
 REGISTRY='codexia.dw92c.registry.v1'
@@ -78,9 +78,10 @@ def load_session(root):
     elif s['schema']==research.SCHEMA:
         v=research.validate(s,store);expected=cfg
         path=research.host.Host.ledger_path(store,wid);kind='reviewed-research';module=research
-    elif s['schema']==project_exec.SCHEMA:
-        v=project_exec.validate(s,store);expected=cfg
-        path=project_exec.host.Host.ledger_path(store,wid);kind='project-execution';module=project_exec
+    elif s['schema'] in (project_exec.SCHEMA,developer.SCHEMA):
+        module=developer if s['schema']==developer.SCHEMA else project_exec
+        v=module.validate(s,store);expected=cfg
+        path=module.host.Host.ledger_path(store,wid);kind='project-execution'
     elif s['schema']==native.SCHEMA:
         j.require(set(s)=={'schema','kind','work_id','scope','config','session_sha256'},'REGISTRY_SESSION_FIELDS')
         v=native.provider(s['kind']);expected=native.n.config_for(store,v,wid,s['scope'],**kw)
@@ -125,8 +126,8 @@ def inspect(root,*,timeline=False):
         for n in caps:
             if n.state is not CapabilityNeedState.SUCCEEDED:continue
             obs=dev.old.plain(n.outcome.observation)
-            if n.need.binding==project_exec.p.READ:out['source_reads']+=1
-            if n.need.binding==project_exec.p.TEST:
+            if n.need.binding==module.p.READ:out['source_reads']+=1
+            if n.need.binding==module.p.TEST:
                 if 'result' in obs:out['project_attempts'].append(dict(attempt=obs['attempt'],exit_code=obs['result']['exit_code'],candidate_sha256=obs['candidate']['tree_sha256'],output_sha256=obs['result']['output_sha256']))
                 else:out['project_attempts'].append(dict(error=obs['error']))
     if path.exists() or path.is_symlink():

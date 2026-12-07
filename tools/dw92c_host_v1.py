@@ -60,6 +60,8 @@ def runtime(root,*,admit=False,approved=None,recovery_only=False):
     from tools import dw92d_adaptive_session_v1 as adaptive, dw92d_research_session_v1 as research
     schema=rt.read_json(r.safe_path(Path(root)/'session.json'))['schema']
     from tools import dw92d_project_execution_v1 as project_exec
+    from tools import dw92e_developer_session_v2 as developer
+    if schema==developer.SCHEMA:return developer.runtime(root,admit=admit,approved=approved,recovery_only=recovery_only)
     if schema==project_exec.SCHEMA:return project_exec.runtime(root,admit=admit,approved=approved,recovery_only=recovery_only)
     module=research if schema==research.SCHEMA else adaptive if schema==adaptive.SCHEMA else dev
     s,store,v=module.load(root);wid=s['work_id'];cfg=s['config'];scope=s['scope'];path=module.host.Host.ledger_path(store,wid)
