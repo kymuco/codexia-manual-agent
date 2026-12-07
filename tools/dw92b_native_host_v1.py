@@ -13,7 +13,7 @@ from tools import dw92a_native_cognition_v1 as native, dw92a_iterative_work_v1 a
 
 
 def validate_scope(scope):
-    j.require(type(scope) is dict and set(scope)=={'mode','anchors','transport','reasoning_effort'} and scope['mode'] in ('fixture-transport','supervisor-live'),'NATIVE_SCOPE')
+    j.require(type(scope) is dict and set(scope)=={'mode','anchors','transport','reasoning_effort'} and scope['mode'] in ('fixture-transport','supervisor-live','cwa-unified-live'),'NATIVE_SCOPE')
     j.require(scope['reasoning_effort'] in ('medium','high'),'NATIVE_EFFORT')
     anchors=scope['anchors'];j.require(type(anchors) is dict and set(anchors)=={'worker','controller'},'NATIVE_ANCHORS')
     for a in anchors.values():
@@ -21,6 +21,9 @@ def validate_scope(scope):
     j.require(anchors['worker']['conversation_id']!=anchors['controller']['conversation_id'],'NATIVE_CHAT_COLLISION')
     t=scope['transport']
     if scope['mode']=='fixture-transport':j.require(t=={},'FIXTURE_TRANSPORT_SCOPE')
+    elif scope['mode']=='cwa-unified-live':
+        from tools import dw92d_native_transport_v1 as unified
+        unified.validate_settings(t)
     else:j.require(type(t) is dict and set(t)=={'supervisor_file','supervisor_sha256','auth_file'} and j.hex64(t['supervisor_sha256']) and all(type(v) is str and v for v in t.values()),'NATIVE_TRANSPORT_SCOPE')
 
 
@@ -134,7 +137,12 @@ class NativeHost(dynamic.Host):
             req,grant,_=self.exact_grant(role,ev);pending=CognitionPortRequest(hand,req)
             ledger=Ledger(Ledger.ledger_path(self.store,req.request_id),self.store)
             j.require(ledger.read_reserved_grant(pending)==grant,'NATIVE_RECOVERY_GRANT_CHANGED');self.check_reservation(grant,req,active=False)
-            out=ledger.read_outcome(pending);j.require(out is not None,'NATIVE_RECEIPT_MISSING_NO_REPLAY')
+            out=ledger.read_outcome(pending)
+            if out is None and self.scope['mode']=='cwa-unified-live':
+                from tools import dw92d_native_transport_v1 as unified
+                turn=unified.recover_saved(self.store,pending,grant)
+                if turn is not None:out=ledger.record_verified(pending,turn)
+            j.require(out is not None,'NATIVE_RECEIPT_MISSING_NO_REPLAY')
             CognitionTransportBridge(self.store).record_outcome(out,port_id=PORT_ID);return True
         return super().recover()
 

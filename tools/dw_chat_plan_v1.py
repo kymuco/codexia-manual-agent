@@ -115,7 +115,7 @@ def _assert_pinned_dispatch_cwa():
 
     from chatgpt_web_adapter.browserless_http import BrowserlessHTTPClient
 
-    expected = "6df319af5ba88313b1f67b2a75bd5fb7e557b6ff"
+    expected = "a99e6df6317651649e6b3cad601c6ea4ec8604f6"
     distribution = importlib.metadata.distribution("chatgpt-web-adapter")
     direct_url = distribution.read_text("direct_url.json")
     if direct_url is None:

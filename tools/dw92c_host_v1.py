@@ -57,23 +57,35 @@ def history(path,a):
 
 
 def runtime(root,*,admit=False,approved=None,recovery_only=False):
-    s,store,v=dev.load(root);wid=s['work_id'];cfg=s['config'];scope=s['scope'];path=dev.host.Host.ledger_path(store,wid)
-    j.require(s['effect_mode']=='github-live' and scope['mode']=='supervisor-live','HOST_LIVE_ONLY')
+    from tools import dw92d_adaptive_session_v1 as adaptive, dw92d_research_session_v1 as research
+    schema=rt.read_json(r.safe_path(Path(root)/'session.json'))['schema']
+    module=research if schema==research.SCHEMA else adaptive if schema==adaptive.SCHEMA else dev
+    s,store,v=module.load(root);wid=s['work_id'];cfg=s['config'];scope=s['scope'];path=module.host.Host.ledger_path(store,wid)
+    j.require(s['effect_mode']=='github-live' and scope['mode'] in ('supervisor-live','cwa-unified-live'),'HOST_LIVE_ONLY')
     if recovery_only:
         j.require(not admit,'HOST_RECOVERY_CANNOT_ADMIT')
         def denied(*args,**kwargs):raise j.Blocked('HOST_RECOVERY_EXTERNAL_EFFECT_DENIED')
         class Offline:
             send_once=staticmethod(denied)
-        t,latest,api=Offline(),denied,dev.e.GhApi(v.profile.git.repository,run=denied)
+        t,latest=Offline(),denied
+        api=research.ports.PinnedDw89Transport(research.pinned.api_for(offline=True),s['deployment']) if module is research else module.e.GhApi(v.profile.git.repository,run=denied)
     else:
-        t,latest=dev.native.transport_for(store,scope);api=dev.e.GhApi(v.profile.git.repository)
-    kw=dict(scope=scope,effect_mode=s['effect_mode'],api=api,transport=t,latest=latest)
+        t,latest=dev.native.transport_for(store,scope)
+        api=research.ports.PinnedDw89Transport(research.pinned.api_for(),s['deployment']) if module is research else module.e.GhApi(v.profile.git.repository)
+    kw=dict(scope=scope,api=api,transport=t,latest=latest)
+    if module is research:kw['root']=Path(root)
+    else:kw['effect_mode']=s['effect_mode']
     if admit:
         j.require(approved==s['session_sha256'] and not path.exists() and cfg['created']<=time.time()<cfg['expires'],'HOST_EXACT_FRESH_APPROVAL')
         j.require(all(latest(x['conversation_id'])==x for x in scope['anchors'].values()),'EXEC_INITIAL_ANCHOR_CHANGED')
-        port=dev.e.Port(v.profile.git,v.profile.execution,api);port.check_base(lambda:None);j.require(port.head(dev.e.branch_for(wid),lambda:None) is None,'EXEC_BRANCH_EXISTS')
-        return dev.host.Host.admit_native(store,v,wid,cfg,approved_digest=j.digest(cfg),**kw)
-    j.require(path.is_file(),'HOST_EXISTING_GRANT_REQUIRED');return dev.host.Host(store,v,wid,j.Journal(path,cfg),**kw)
+        if module is research:
+            j.require(api.preflight()==v.profile.deployment,'RESEARCH_DEPLOYMENT_CHANGED')
+            return module.host.Host.admit_native(store,v,wid,cfg,approved_digest=j.digest(cfg),live_deployment=s['deployment'],**kw)
+        port=module.e.Port(v.profile.git,v.profile.execution,api);port.check_base(lambda:None)
+        branches=[module.e.branch_for(module.e.slot_for(wid,i)) for i in range(v.profile.max_rounds)] if module is adaptive else [dev.e.branch_for(wid)]
+        j.require(all(port.head(b,lambda:None) is None for b in branches),'EXEC_BRANCH_EXISTS')
+        return module.host.Host.admit_native(store,v,wid,cfg,approved_digest=j.digest(cfg),**kw)
+    j.require(path.is_file(),'HOST_EXISTING_GRANT_REQUIRED');return module.host.Host(store,v,wid,j.Journal(path,cfg),**kw)
 
 
 def arm(registry,wid,approval):
@@ -81,8 +93,8 @@ def arm(registry,wid,approval):
     with rt.owner(registry):
         record=r.entry(registry,wid);root=Path(record['root'])
         with rt.owner(root):
-            view=r.inspect(root);j.require(record['kind']=='reviewed-draft' and approval==record['session_sha256'] and view['observed_phase']=='approval_required','HOST_EXACT_FRESH_APPROVAL')
-            session,*_=r.load_session(root);j.require(session['effect_mode']=='github-live' and session['scope']['mode']=='supervisor-live','HOST_LIVE_ONLY')
+            view=r.inspect(root);j.require(record['kind'] in ('reviewed-draft','adaptive-development','reviewed-research') and approval==record['session_sha256'] and view['observed_phase']=='approval_required','HOST_EXACT_FRESH_APPROVAL')
+            session,*_=r.load_session(root);j.require(session['effect_mode']=='github-live' and session['scope']['mode'] in ('supervisor-live','cwa-unified-live'),'HOST_LIVE_ONLY')
             # Reserve directory BEFORE admitting authority. Interrupted arm cannot
             # be silently repeated; serve requires the final arm record.
             path=directory(registry,wid,create=True)
@@ -182,7 +194,7 @@ def main(argv=None):
     emit=lambda v:print(json.dumps(v,ensure_ascii=False),flush=True)
     if x.action=='arm':
         rec=r.entry(x.registry,x.work);s,*_=r.load_session(rec['root']);j.require(x.session_sha256==rec['session_sha256'],'HOST_EXACT_FRESH_APPROVAL')
-        print(json.dumps(s,ensure_ascii=False,indent=2),flush=True);print('WARNING: candidate code can run in CI. Isolated public repository only; no merge. Review the scope before approval.',flush=True)
+        print(json.dumps(s,ensure_ascii=False,indent=2),flush=True);print('WARNING: up to two bounded remote experiments on pinned DW89 infrastructure; review scope and budget.' if rec['kind']=='reviewed-research' else 'WARNING: candidate code can run in CI. Isolated public repository only; no merge. Review the scope before approval.',flush=True)
         challenge='START '+x.session_sha256;j.require(input('Type '+challenge+': ').strip()==challenge,'START_DECLINED');emit(arm(x.registry,x.work,x.session_sha256))
     elif x.action=='status':emit(inspect(x.registry))
     elif x.action=='tick':emit(tick(x.registry,x.work,steps=x.steps))

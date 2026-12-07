@@ -92,6 +92,7 @@ class ResponseObservation:
 def observe_cwa_handoff(runtime, journal, handoff):
     """Read one matching completed answer, or return None when unconfirmed."""
     from chatgpt_web_adapter.direct_stream_reconciliation import confirmed_answer
+    from chatgpt_web_adapter.response_integrity import CanonicalTurnError
 
     if not isinstance(runtime, BrowserlessHTTPClient):
         raise TypeError("requires CWA Direct HTTP client")
@@ -112,11 +113,19 @@ def observe_cwa_handoff(runtime, journal, handoff):
         identity.stage != "identity_saved"
         or not identity.conversation_id
         or not identity.user_message_id
+        or not identity.parent_message_id
     ):
         return None
     payload = runtime._get_conversation_payload(identity.conversation_id)
-    answer = confirmed_answer(payload, user_message_id=identity.user_message_id)
-    if answer is None:
+    try:
+        answer = confirmed_answer(
+            payload,
+            conversation_id=identity.conversation_id,
+            user_message_id=identity.user_message_id,
+            parent_message_id=identity.parent_message_id,
+        )
+    except (CanonicalTurnError, ValueError):
+        # Unconfirmed current branch. Never retry generation or admit a result.
         return None
     return ObservedCwaAnswer(
         conversation_id=identity.conversation_id,
@@ -393,7 +402,16 @@ class _BoundClient:
                 raise ValueError("dispatch conversation changed before POST")
             self._journal.save_identity(self._handoff, identity)
 
-        return self._runtime.send(*args, on_dispatch_identity=save, **kwargs)
+        # This port is explicitly selected for durable ordinary text turns.
+        # CWA owns canonical final-text verification; Codexia still performs
+        # its existing response verifier and journal/Work admission checks.
+        if {"verify_final_text", "reconcile_stalled_stream"} & kwargs.keys():
+            raise ValueError("duplicate CWA verification policy")
+        return self._runtime.send(
+            *args, on_dispatch_identity=save, verify_final_text=True,
+            reconcile_stalled_stream=self._expected_conversation is not None,
+            **kwargs,
+        )
 
 
 class DurableCwaCognitionPort:

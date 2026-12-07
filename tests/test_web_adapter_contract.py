@@ -7,8 +7,8 @@ import json
 import unittest
 
 
-_EXPECTED_ADAPTER_VERSION = "0.4.1"
-_EXPECTED_ADAPTER_COMMIT = "6df319af5ba88313b1f67b2a75bd5fb7e557b6ff"
+_EXPECTED_ADAPTER_VERSION = "0.4.2"
+_EXPECTED_ADAPTER_COMMIT = "a99e6df6317651649e6b3cad601c6ea4ec8604f6"
 
 
 @unittest.skipUnless(
@@ -72,7 +72,9 @@ class WebAdapterContractTests(unittest.TestCase):
         from chatgpt_web_adapter import BrowserlessHTTPClient
 
         parameters = inspect.signature(BrowserlessHTTPClient.send).parameters
-        for parameter in ("prompt", "conversation", "on_token", "on_event"):
+        for parameter in ("prompt", "conversation", "on_token", "on_event",
+                          "on_dispatch_identity", "verify_final_text",
+                          "reconcile_stalled_stream"):
             self.assertIn(parameter, parameters)
         self.assertTrue(callable(BrowserlessHTTPClient.get_status))
         self.assertTrue(callable(BrowserlessHTTPClient.get_messages))

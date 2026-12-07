@@ -26,7 +26,7 @@ def read_profile(spec,api):
 
 def create(root,profile,scope,*,effect_mode='github-live',now=None):
     root=Path(root).resolve();j.require(not root.exists(),'EXEC_SESSION_EXISTS');j.require(type(profile) is p.Profile,'EXEC_PROFILE_REQUIRED')
-    host.native.validate_scope(scope);j.require(effect_mode in ('github-live','fixture-api') and (effect_mode!='github-live' or scope['mode']=='supervisor-live'),'EXEC_MODE')
+    host.native.validate_scope(scope);j.require(effect_mode in ('github-live','fixture-api') and (effect_mode!='github-live' or scope['mode'] in ('supervisor-live','cwa-unified-live')),'EXEC_MODE')
     now=int(time.time()) if now is None else now;root.mkdir(parents=True,exist_ok=False)
     store=SqliteWorkStore(root/'work.sqlite3');v=p.Provider(profile)
     wid=h.ComposedWorkHost(store=store,selector=v.selector,plugin_service=v).start(objective=profile.objective,source_id='dw92b-exec:'+root.name)['work']['work_id']

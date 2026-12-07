@@ -20,7 +20,7 @@ PORT_ID=native.PORT_ID
 
 def config_for(store,provider,wid,scope,effect_mode,*,budget,created,expires):
     native.validate_scope(scope);j.require(type(provider) is p.Provider and effect_mode in ('fixture-api','github-live'),'EXEC_PROVIDER_REQUIRED')
-    j.require(effect_mode!='github-live' or scope['mode']=='supervisor-live','LIVE_COGNITION_SCOPE')
+    j.require(effect_mode!='github-live' or scope['mode'] in ('supervisor-live','cwa-unified-live'),'LIVE_COGNITION_SCOPE')
     snap=store.snapshot(wid);ev=store.events(wid);runs=project_workflow_runs(ev)
     j.require(len(runs)==1 and project_workflow_pack_binding(ev,runs[0].run.workflow_run_id).pack==provider.pack and snap.work.objective==provider.profile.objective,'EXEC_PACK_CHANGED')
     j.require(budget.cycles<=provider.profile.max_rounds and budget.sends<=16 and budget.dispatches<=4 and budget.steps<=4 and budget.repairs<=8,'EXEC_BUDGET')

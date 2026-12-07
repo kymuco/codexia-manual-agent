@@ -144,3 +144,14 @@ class Dw89Transport:
     def jobs(self,rid):return self.api.get('/actions/runs/'+str(rid)+'/jobs?per_page=100')
     def artifacts(self,rid):return self.api.artifacts(rid)
     def archive(self,aid):return self.api.archive(aid)
+
+
+class PinnedDw89Transport(Dw89Transport):
+    """Explicit canonical live adapter for PR76; old generic adapter unchanged."""
+    def __init__(self,api,full_deployment):
+        from tools import dw92d_research_deployment_v1 as pinned
+        super().__init__(api,pinned.publication(),pinned.validate(full_deployment))
+    def preflight(self):
+        from tools import dw92d_research_deployment_v1 as pinned
+        actual=pinned.verified(self.api)
+        check(actual==self.full_deployment,'RESEARCH_LIVE_DEPLOYMENT_CHANGED');return self.scope

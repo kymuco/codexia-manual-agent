@@ -19,8 +19,8 @@ PORT_ID=native.PORT_ID
 
 
 def config_for(store,provider,wid,scope,effect_mode,*,budget,created,expires):
-    native.validate_scope(scope);j.require(type(provider) is p.Provider and effect_mode=='fixture-api','EXEC_PROVIDER_REQUIRED')
-    j.require(effect_mode!='github-live' or scope['mode']=='supervisor-live','LIVE_COGNITION_SCOPE')
+    native.validate_scope(scope);j.require(type(provider) is p.Provider and effect_mode in ('fixture-api','github-live'),'EXEC_PROVIDER_REQUIRED')
+    j.require((effect_mode=='fixture-api' and scope['mode']=='fixture-transport') or (effect_mode=='github-live' and scope['mode']=='cwa-unified-live'),'ADAPTIVE_COGNITION_SCOPE')
     snap=store.snapshot(wid);ev=store.events(wid);runs=project_workflow_runs(ev)
     j.require(len(runs)==1 and project_workflow_pack_binding(ev,runs[0].run.workflow_run_id).pack==provider.pack and snap.work.objective==provider.profile.objective,'EXEC_PACK_CHANGED')
     j.require(budget.cycles<=provider.profile.max_rounds and budget.sends<=16 and budget.dispatches<=7 and budget.steps<=7 and budget.repairs<=8,'EXEC_BUDGET')
@@ -34,7 +34,7 @@ class Host(native.NativeHost):
         j.require(type(store) is SqliteWorkStore and type(provider) is p.Provider,'EXEC_HOST_REQUIRED')
         self.store,self.provider,self.wid,self.journal=store,provider,wid,journal
         self.scope=json.loads(j.canonical(scope));self.transport=transport;self.latest=latest;self.effect_mode=effect_mode
-        j.require(effect_mode=='fixture-api' and scope['mode']=='fixture-transport' and not isinstance(api,(execution.GhApi,execution.prior.GhApi)),'ADAPTIVE_FIXTURE_ONLY')
+        j.require((effect_mode=='fixture-api' and scope['mode']=='fixture-transport' and not isinstance(api,(execution.GhApi,execution.prior.GhApi))) or (effect_mode=='github-live' and scope['mode']=='cwa-unified-live' and type(api) is execution.GhApi and api.prefix=='repos/'+provider.profile.git.repository),'ADAPTIVE_API_MODE')
         self.external=execution.Port(provider.profile.git,provider.profile.execution,api,sleep=sleep)
         self.after_receipt=after_receipt or (lambda kind:None);self.after_native_receipt=after_native_receipt or (lambda:None)
         j.require(journal.path.resolve()==self.ledger_path(store,wid),'EXEC_LEDGER_PATH');self.view()

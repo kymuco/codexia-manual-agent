@@ -444,7 +444,8 @@ def test_readback_finds_exact_response_without_admission(tmp_path, monkeypatch):
     payload = {
         "current_node": "answer",
         "mapping": {
-            "synthetic-user": node("synthetic-user", None, "user", "synthetic prompt"),
+            "synthetic-parent": node("synthetic-parent", None, "assistant", "previous"),
+            "synthetic-user": node("synthetic-user", "synthetic-parent", "user", "synthetic prompt"),
             "answer": node(
                 "answer",
                 "synthetic-user",
@@ -463,6 +464,9 @@ def test_readback_finds_exact_response_without_admission(tmp_path, monkeypatch):
     assert "synthetic result" not in repr(observation)
     assert not any(e.kind == "role.completed" for e in store.events(work.work_id))
     payload["mapping"]["answer"]["message"]["end_turn"] = False
+    assert observe_cwa_handoff(runtime, journal, handoff) is None
+    payload["mapping"]["answer"]["message"]["end_turn"] = True
+    payload["mapping"]["synthetic-parent"]["message"]["id"] = "wrong-parent"
     assert observe_cwa_handoff(runtime, journal, handoff) is None
 
 
@@ -687,7 +691,7 @@ def test_durable_dispatch_rejects_mixed_source_import(monkeypatch, tmp_path):
                 {
                     "vcs_info": {
                         "vcs": "git",
-                        "commit_id": "6df319af5ba88313b1f67b2a75bd5fb7e557b6ff",
+                        "commit_id": "a99e6df6317651649e6b3cad601c6ea4ec8604f6",
                     }
                 }
             )

@@ -44,6 +44,10 @@ def status(root):
     return result
 
 def transport_for(store,scope):
+    if scope['mode']=='cwa-unified-live':
+        from tools import dw92d_native_transport_v1 as unified
+        settings=scope['transport'];unified.check_settings(settings)
+        return unified.Transport(store,settings),lambda cid:unified.latest(settings,cid)[0]
     j.require(scope['mode']=='supervisor-live','LIVE_MODE_REQUIRED');settings=scope['transport'];rt.check_live_settings(settings)
     history=rt.LazyHistory(settings['auth_file']);return live.LiveTransport(store,settings,history),lambda cid:live.latest(history.get(),cid)[0]
 
