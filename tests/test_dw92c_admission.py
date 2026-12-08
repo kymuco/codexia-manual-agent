@@ -153,3 +153,17 @@ def test_admitted_work_completes_via_existing_executor(env,monkeypatch):
     result=a.dev.run(root,'start',transport=t,latest=t.latest,api=gh,approved=out['session_sha256'],sleep=lambda _:None)
     assert result['work_id']==out['work_id'] and result['state']=='completed' and result['revoked'] and len(api.writes)==5 and len(t.calls)==4
     assert r.status(registry,out['work_id'])['completion_id']==result['completion_id']
+
+
+def test_native_admission_requires_common_host(env,monkeypatch):
+    from tools import dw92d_native_transport_v1 as unified
+    registry,_,request,api,responses=env
+    del request['transport']['supervisor_file']
+    monkeypatch.setattr(unified,'check_settings',unified.validate_settings)
+    p=a.make_plan(registry,request,api=api,latest=responses.__getitem__)
+    out=a.submit(registry,p,p['plan_sha256'],api=api,latest=responses.__getitem__)
+    wid=out['work_id'];before=r.status(registry,wid)
+    monkeypatch.setattr(a.dev,'main',lambda argv:pytest.fail('legacy executor entered'))
+    with pytest.raises(j.Blocked,match='USE_COMMON_HOST'):
+        r.invoke(registry,wid,'start',approval=out['session_sha256'])
+    assert r.status(registry,wid)==before and not api.writes

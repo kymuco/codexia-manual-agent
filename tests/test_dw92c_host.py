@@ -176,3 +176,33 @@ def test_expired_grant_not_advanced(env,monkeypatch):
     reg,new=env;root,s,t,api=new();arm(reg,s)
     monkeypatch.setattr(h.time,'time',lambda:s['config']['expires']+1)
     assert h.tick(reg,s['work_id'])['reason']=='authority_inactive' and not t.calls and not api.writes
+
+
+def test_reserved_arm_blocks_legacy_registry_start(env,monkeypatch):
+    reg,new=env;root,s,t,api=new();wid=s['work_id']
+    h.directory(reg,wid,create=True)
+    before=r.status(reg,wid)
+    monkeypatch.setattr(h.dev,'main',lambda argv:pytest.fail('legacy executor entered'))
+    with pytest.raises(j.Blocked,match='USE_COMMON_HOST'):
+        r.invoke(reg,wid,'start',approval=s['session_sha256'])
+    assert r.status(reg,wid)==before and not t.calls and not api.writes
+
+
+@pytest.mark.parametrize('interrupted',[False,True])
+def test_host_owned_grant_blocks_legacy_registry_advance(env,monkeypatch,interrupted):
+    reg,new=env;root,s,t,api=new();wid=s['work_id']
+    if interrupted:
+        with monkeypatch.context() as m:
+            original=h.rt.write_new
+            def fail(path,value):
+                if path.name=='arm.json':raise OSError('crash after grant')
+                original(path,value)
+            m.setattr(h.rt,'write_new',fail)
+            with pytest.raises(OSError):arm(reg,s)
+    else:
+        arm(reg,s)
+    before=r.status(reg,wid);assert before['grant_admitted']
+    monkeypatch.setattr(h.dev,'main',lambda argv:pytest.fail('legacy executor entered'))
+    with pytest.raises(j.Blocked,match='USE_COMMON_HOST'):
+        r.invoke(reg,wid,'advance',approval=s['session_sha256'],previous_owner_stopped=True)
+    assert r.status(reg,wid)==before and not t.calls and not api.writes

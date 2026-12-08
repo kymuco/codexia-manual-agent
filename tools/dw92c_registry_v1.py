@@ -187,6 +187,17 @@ def invoke(registry,wid,action,*,approval,previous_owner_stopped=False):
             # Terminal status is returned locally without touching provider.
             if view['observed_phase']=='completed' and view['revoked']:return view
         if action=='revoke' and view['revoked']:return view
+        if action in ('start','advance'):
+            # The registry lock also protects Host directory reservation. An
+            # incomplete arm is a fence, not permission to use the old CLI.
+            host_root=registry/'host-v1'
+            if host_root.exists() or host_root.is_symlink():
+                host_root=safe_path(host_root)
+                j.require(host_root.is_dir(),'REGISTRY_HOST_ROOT_INVALID')
+                reservation=host_root/r['work_id']
+                j.require(not (reservation.exists() or reservation.is_symlink()),'USE_COMMON_HOST')
+            if r['kind']=='reviewed-draft' and s['scope']['mode']=='cwa-unified-live':
+                raise j.Blocked('USE_COMMON_HOST')
         if module in (adaptive,research):
             j.require(action=='revoke','USE_COMMON_HOST')
             with rt.owner(Path(root)):
