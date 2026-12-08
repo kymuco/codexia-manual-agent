@@ -1,5 +1,5 @@
 """Canonical research composition. Fixture or explicitly pinned DW89 live admission.
-Reuses native adaptive host's reservation, frontier, progression and recovery.
+Reuses the shared reviewed Work host's reservation, frontier, progression and recovery.
 """
 from dataclasses import asdict
 import json
@@ -10,7 +10,9 @@ from codexia_manual_agent.pack_core import project_workflow_pack_binding
 from codexia_manual_agent.role_core import project_role_runs
 from codexia_manual_agent.work_core import SqliteWorkStore,WorkState
 from codexia_manual_agent.workflow_core import project_workflow_runs
-from tools import dw92b_adaptive_host_v1 as base,dw92b_native_host_v1 as native,dw92b_research_pack_v1 as p,dw92b_research_ports_v1 as ports,dw89_program_v1 as j,dw92a_iterative_work_v1 as old
+from tools import dw92b_native_host_v1 as native,dw92b_research_pack_v1 as p,dw92b_research_ports_v1 as ports,dw89_program_v1 as j,dw92a_iterative_work_v1 as old
+
+from tools.dw92b_reviewed_host_common_v1 import ReviewedWorkHost
 
 HOST_ID='dw92b.reviewed-research.capability.v1'
 
@@ -29,7 +31,7 @@ def config_for(store,provider,wid,scope,root,*,budget,created,expires,live_deplo
         cfg['basis_sha256']=j.digest(dict(basis=cfg['basis_sha256'],deployment=live_deployment))
     return cfg
 
-class Host(base.Host):
+class Host(ReviewedWorkHost):
     host_id=HOST_ID
     contract=p
     def __init__(self,store,provider,wid,journal,*,scope,transport,latest,api,root,sleep=time.sleep,after_receipt=None,after_native_receipt=None):
