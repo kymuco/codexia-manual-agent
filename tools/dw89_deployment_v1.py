@@ -33,7 +33,8 @@ def sources():
     root=Path(__file__).parent
     result={n:(root/n).read_text(encoding='utf8') for n in NAMES}
     # Remote guard projection: exact exception and pure validators, no journal.
-    raw=result[NAMES[0]]; tree=ast.parse(raw)
+    from codexia_manual_agent.standalone_host import program_authority
+    raw=Path(program_authority.__file__).read_text(encoding='utf8'); tree=ast.parse(raw)
     result[NAMES[0]]='import re\n\n'+'\n\n'.join(ast.get_source_segment(raw,node) for node in tree.body if getattr(node,'name',None) in ('Blocked','require','hex64'))+'\n'
     raw=result[NAMES[2]];require(raw.count('lambda:ys[t]')==1,'CALLBACK_SITE')
     result[NAMES[2]]=raw.replace('lambda:ys[t]','lambda ys=ys,t=t:ys[t]')
