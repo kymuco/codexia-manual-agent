@@ -196,8 +196,7 @@ def invoke(registry,wid,action,*,approval,previous_owner_stopped=False):
                 j.require(host_root.is_dir(),'REGISTRY_HOST_ROOT_INVALID')
                 reservation=host_root/r['work_id']
                 j.require(not (reservation.exists() or reservation.is_symlink()),'USE_COMMON_HOST')
-            if r['kind']=='reviewed-draft' and s['scope']['mode']=='cwa-unified-live':
-                raise j.Blocked('USE_COMMON_HOST')
+            if module is dev:dev.require_legacy_progress(s)
         if module in (adaptive,research):
             j.require(action=='revoke','USE_COMMON_HOST')
             with rt.owner(Path(root)):

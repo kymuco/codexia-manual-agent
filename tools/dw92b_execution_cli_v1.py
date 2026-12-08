@@ -53,8 +53,15 @@ def status(root):
     return out
 
 
+def require_legacy_progress(session):
+    """Modern live development must use the common Host arm/slice protocol."""
+    j.require(not (session['effect_mode']=='github-live' and
+                   session['scope']['mode']=='cwa-unified-live'),'USE_COMMON_HOST')
+
+
 def run(root,action,*,transport,latest,api,approved=None,sleep=time.sleep):
-    s,store,v=load(root);wid=s['work_id'];cfg=s['config'];scope=s['scope'];path=host.Host.ledger_path(store,wid);kw=dict(scope=scope,effect_mode=s['effect_mode'],api=api,transport=transport,latest=latest,sleep=sleep)
+    s,store,v=load(root);require_legacy_progress(s)
+    wid=s['work_id'];cfg=s['config'];scope=s['scope'];path=host.Host.ledger_path(store,wid);kw=dict(scope=scope,effect_mode=s['effect_mode'],api=api,transport=transport,latest=latest,sleep=sleep)
     if action=='start':
         j.require(approved==s['session_sha256'] and not path.exists(),'EXEC_EXACT_APPROVAL_REQUIRED')
         j.require(all(latest(x['conversation_id'])==x for x in scope['anchors'].values()),'EXEC_INITIAL_ANCHOR_CHANGED')
@@ -91,6 +98,7 @@ def main(argv=None):
         s,store,v=load(root);j.require(s['effect_mode']=='github-live','CLI_LIVE_ONLY')
         if x.action=='revoke':
             challenge='REVOKE '+s['session_sha256'];j.require(input('Type '+challenge+': ').strip()==challenge,'REVOCATION_DECLINED');j.Journal(host.Host.ledger_path(store,s['work_id']),s['config']).stop('DEVELOPMENT_OPERATOR_REVOKED');emit(status(root));return
+        require_legacy_progress(s)
         approved=None
         if x.action=='start':
             emit(s);print('WARNING: candidate code can run in CI, including push-triggered workflows. Use only an isolated public test repository with restricted CI credentials. No merge. Review source for secrets before approving.',flush=True)

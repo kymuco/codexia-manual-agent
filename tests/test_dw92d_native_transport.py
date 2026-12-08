@@ -137,6 +137,16 @@ def integration(env,monkeypatch,*,interrupt=False):
         if interrupt=='saved' and len(calls)==1:raise RuntimeError('simulated parent crash after child receipt')
     monkeypatch.setattr(u,'run_child',child)
     h.arm(registry,wid,out['session_sha256']);assert not calls and not api.writes
+    # An admitted grant does not authorize the retired direct progression path.
+    before=r.status(registry,wid);before_api=len(api.calls)
+    def forbidden(*args,**kwargs):pytest.fail('legacy resume reached external adapter')
+    with monkeypatch.context() as m:
+        m.setattr(a.dev.native,'transport_for',forbidden)
+        with pytest.raises(j.Blocked,match='USE_COMMON_HOST'):
+            a.dev.main(['resume','--root',str(root),'--previous-owner-stopped'])
+        with pytest.raises(j.Blocked,match='USE_COMMON_HOST'):
+            a.dev.run(root,'resume',transport=None,latest=forbidden,api=forbidden)
+    assert r.status(registry,wid)==before and len(api.calls)==before_api and not calls and not api.writes
     if interrupt:
         for _ in range(10):
             result=h.sweep(registry,steps=4)[0]

@@ -167,3 +167,25 @@ def test_native_admission_requires_common_host(env,monkeypatch):
     with pytest.raises(j.Blocked,match='USE_COMMON_HOST'):
         r.invoke(registry,wid,'start',approval=out['session_sha256'])
     assert r.status(registry,wid)==before and not api.writes
+
+
+@pytest.mark.parametrize('action',['start','resume'])
+@pytest.mark.parametrize('entrypoint',['cli','run'])
+def test_direct_native_progress_requires_common_host(env,monkeypatch,action,entrypoint):
+    from tools import dw92d_native_transport_v1 as unified
+    registry,_,request,api,responses=env
+    del request['transport']['supervisor_file']
+    monkeypatch.setattr(unified,'check_settings',unified.validate_settings)
+    p=a.make_plan(registry,request,api=api,latest=responses.__getitem__)
+    out=a.submit(registry,p,p['plan_sha256'],api=api,latest=responses.__getitem__)
+    root=Path(out['root']);wid=out['work_id'];before=r.status(registry,wid)
+    def forbidden(*args,**kwargs):pytest.fail('legacy route reached approval or external adapter')
+    monkeypatch.setattr('builtins.input',forbidden)
+    monkeypatch.setattr(a.dev.native,'transport_for',forbidden)
+    with pytest.raises(j.Blocked,match='USE_COMMON_HOST'):
+        if entrypoint=='cli':
+            a.dev.main([action,'--root',str(root),'--previous-owner-stopped'])
+        else:
+            a.dev.run(root,action,transport=None,latest=forbidden,api=forbidden,
+                      approved=out['session_sha256'])
+    assert r.status(registry,wid)==before and not api.writes
