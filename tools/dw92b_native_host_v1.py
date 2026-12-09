@@ -10,7 +10,9 @@ from codexia_manual_agent.workflow_orchestration.role_cognition import RoleCogni
 from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
 from codexia_manual_agent.work_core import WorkState
 from codexia_manual_agent.standalone_host.native_reservation import NativeReservationMixin, request_cost
-from tools import dw92a_native_cognition_v1 as native, dw92a_iterative_work_v1 as old, dw92b_dynamic_host_v1 as dynamic, dw92b_dynamic_work_v1 as p, dw89_program_v1 as j, dw84_host_composition_v1 as h
+from codexia_manual_agent.standalone_host.pinned_context import Context
+from codexia_manual_agent.standalone_host import program_authority as j, composition as h
+from tools import dw92b_dynamic_host_v1 as dynamic, dw92b_dynamic_work_v1 as p
 
 
 def validate_scope(scope):
@@ -47,9 +49,6 @@ def lane(role):
 class NativeHost(NativeReservationMixin, dynamic.Host):
     """Dynamic Pack controls all decisions; parent ledger only authorizes effects."""
     port_id=PORT_ID
-    request_for=native.NativeHost.request_for
-    reservation_material=native.NativeHost.reservation_material
-    make_grant=native.NativeHost.make_grant
 
     def __init__(self,store,provider,wid,journal,*,root,scope,transport,latest,after_native_receipt=None,**kw):
         self.scope=json.loads(j.canonical(scope));self.transport=transport;self.latest=latest
@@ -90,7 +89,7 @@ class NativeHost(NativeReservationMixin, dynamic.Host):
             out=ledger.read_outcome(pending)
             j.require(out is not None and out.outcome_id==prior.terminal_event_id and out.output_text==prior.output_text,'NATIVE_PRIOR_OUTCOME_CHANGED')
             with closing(ledger._connect()) as db:_,_,data,checksum=ledger._load(db)
-            j.require(old.sha(data)==checksum,'NATIVE_RECEIPT_DIGEST');turn=VerifiedTurn(**json.loads(data)['turn']);turn.validate(grant)
+            j.require(j.sha(data)==checksum,'NATIVE_RECEIPT_DIGEST');turn=VerifiedTurn(**json.loads(data)['turn']);turn.validate(grant)
             anchors[key]=dict(conversation_id=turn.conversation_id,parent_message_id=turn.assistant_message_id,response_sha256=turn.response_sha256)
         else:raise j.Blocked('NATIVE_ROLE_NOT_FOUND')
         req=self.request_for(role,events);a=anchors[lane(role)]
@@ -121,7 +120,7 @@ class NativeHost(NativeReservationMixin, dynamic.Host):
         return super().recover()
 
     def composed(self,roles=()):
-        return h.ComposedWorkHost(store=self.store,selector=self.provider.selector,plugin_service=self.provider,instructions=self.provider,context=old.Context(self.store,self.wid,self.provider),cognition_routes=roles,capability_routes=tuple(h.CapabilityRoute(b,op,dynamic.HOST_ID,lambda n:self if self.room(self.cap_cost(n.need)) else None) for b,op in p.OPERATIONS.items()))
+        return h.ComposedWorkHost(store=self.store,selector=self.provider.selector,plugin_service=self.provider,instructions=self.provider,context=Context(self.store,self.wid,self.provider),cognition_routes=roles,capability_routes=tuple(h.CapabilityRoute(b,op,dynamic.HOST_ID,lambda n:self if self.room(self.cap_cost(n.need)) else None) for b,op in p.OPERATIONS.items()))
 
     def drive(self,*,max_steps):
         j.require(type(max_steps) is int and 1<=max_steps<=64,'INVALID_STEP_BOUND');used=0;host=self.composed()
@@ -142,7 +141,7 @@ class NativeHost(NativeReservationMixin, dynamic.Host):
             ev=self.store.events(self.wid);active=[r for r in project_role_runs(ev) if r.state in (RoleRunState.ACTIVE,RoleRunState.REQUESTED)]
             j.require(len(active)==1 and active[0].run.role_run_id==out['role_run_id'],'NATIVE_ROLE_FRONTIER');role=active[0]
             if role.state is RoleRunState.ACTIVE:
-                svc=Materializer(store=self.store,instructions=self.provider,context=old.Context(self.store,self.wid,self.provider));req=svc.prepare_request(work_id=self.wid,role_run_id=role.run.role_run_id).request
+                svc=Materializer(store=self.store,instructions=self.provider,context=Context(self.store,self.wid,self.provider));req=svc.prepare_request(work_id=self.wid,role_run_id=role.run.role_run_id).request
                 RoleAdmission(self.store).admit_request(req);used+=1;continue
             port=self.port_for(role)
             out=self.composed((h.CognitionRoute(role.run.binding,PORT_ID,lambda _:port),)).drive(self.wid,max_steps=1);used+=out['steps_used']

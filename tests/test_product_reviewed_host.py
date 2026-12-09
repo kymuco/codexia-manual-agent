@@ -30,3 +30,16 @@ def test_native_and_reviewed_hosts_share_installed_reservation():
     for host in (reviewed.Host, adaptive.Host, research.Host):
         assert host.port_for is NativeReservationMixin.port_for
         assert host.validate_native_context is not native.NativeHost.validate_native_context
+
+
+def test_native_request_primitives_and_context_are_installed():
+    from codexia_manual_agent.standalone_host.native_reservation import NativeRequestMixin
+    from codexia_manual_agent.standalone_host.pinned_context import Context
+    from tools import dw92a_native_cognition_v1 as fixture
+    from tools import dw92a_iterative_work_v1 as old
+    from tools import dw92b_native_host_v1 as native
+    assert old.Context is native.Context is Context
+    for name in ("request_for", "reservation_material", "make_grant"):
+        expected = getattr(NativeRequestMixin, name)
+        for host in (fixture.NativeHost, native.NativeHost, reviewed.Host, adaptive.Host, research.Host):
+            assert getattr(host, name) is expected

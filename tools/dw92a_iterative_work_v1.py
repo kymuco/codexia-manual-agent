@@ -18,6 +18,7 @@ from codexia_manual_agent.pack_core import PackBinding, PackMemberBinding, PackM
 from codexia_manual_agent.role_core import ContextProjection, RoleBinding, RoleRun, RoleRunState, project_role_runs
 from codexia_manual_agent.standalone_work import StandaloneWorkSelector
 from codexia_manual_agent.workflow_core import WorkflowBinding, project_workflow_runs
+from codexia_manual_agent.standalone_host.pinned_context import Context  # Compatibility export.
 from tools.dw89_program_v1 import Blocked, canonical, digest, hex64, require, strict
 
 VERSION = '1.0.0'
@@ -342,15 +343,3 @@ class Criterion:
         return CompletionCriterionResult(accepted=True,reason='Two exact fixture results and review attestations satisfy pinned objective.')
 
 
-class Context:
-    def __init__(self,store,wid,provider): self.store,self.wid,self.provider=store,wid,provider
-    def resolve(self,projection):
-        ev=self.store.events(self.wid); snap=self.store.snapshot(self.wid)
-        require(len(ev)==snap.revision and ev[-1].event_digest==snap.last_event_digest,'CONTEXT_FRONTIER_CHANGED')
-        runs=project_workflow_runs(ev)
-        require(len(runs)==1 and project_workflow_pack_binding(ev,runs[0].run.workflow_run_id).pack==self.provider.pack,'CONTEXT_PACK_CHANGED')
-        matches=[r for r in project_role_runs(ev) if r.run.context==projection]
-        require(len(matches)==1,'CONTEXT_ROLE_CHANGED'); r=matches[0]
-        prefix=ev[:r.run.start_revision]
-        text=self.provider.context_text(self.wid,snap.work.objective,project_role_runs(prefix),project_capability_needs(prefix),project_attention_responses(prefix),r.run.binding)
-        require(sha(text)==projection.content_digest,'CONTEXT_DIGEST_CHANGED'); return text

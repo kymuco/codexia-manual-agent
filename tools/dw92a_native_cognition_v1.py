@@ -17,6 +17,7 @@ from codexia_manual_agent.standalone_host.persistent_cognition import (
 from codexia_manual_agent.workflow_orchestration.role_cognition import RoleCognitionMaterializationService as Materializer
 from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
 from codexia_manual_agent.work_core import WorkState
+from codexia_manual_agent.standalone_host.native_reservation import NativeRequestMixin
 from tools import dw92a_fixture_host_v1 as f, dw92a_iterative_work_v1 as p
 from tools import dw89_program_v1 as j, dw84_host_composition_v1 as h
 
@@ -44,7 +45,7 @@ def config_for(store, provider, wid, scope, *, budget, created, expires):
     return cfg
 
 
-class NativeHost(f.Host):
+class NativeHost(NativeRequestMixin, f.Host):
     """Finite host composition, not new workflow semantics.
     Transport and exact-anchor lookup are trusted host dependencies.
     """
@@ -64,12 +65,6 @@ class NativeHost(f.Host):
         journal=j.Journal(f.Host.ledger_path(store,wid),config,approval=approved_digest)
         return cls(store,provider,wid,journal,scope=scope,**kw)
 
-    def request_for(self,role,events):
-        record=Materializer._durable_request_record(events=events,request_id=role.request_id)
-        return CognitionRequest.from_durable_dict(record,instructions=self.provider.resolve(role.run.binding),context=p.Context(self.store,self.wid,self.provider).resolve(role.run.context))
-
-    def reservation_material(self,grant):
-        return dict(kind='native-cognition-reservation',grant=asdict(grant),grant_sha256=grant.digest)
 
     def check_reservation(self,grant,*,active):
         if active:j.require(self.live(),'NATIVE_AUTHORITY_INACTIVE')
@@ -99,8 +94,6 @@ class NativeHost(f.Host):
         req=self.request_for(role,events);a=anchors[lane(role)]
         return req,self.make_grant(role,req,a),a
 
-    def make_grant(self,role,req,a):
-        return SingleTurnGrant.for_request(req,role_id=role.run.binding.role_id,conversation_id=a['conversation_id'],parent_message_id=a['parent_message_id'],expires_unix=self.journal.config['expires'],reasoning_effort=self.scope['reasoning_effort'])
 
     def port_for(self,role):
         snap,ev=self.view();j.require(role.state is RoleRunState.REQUESTED and role in project_role_runs(ev) and snap.state is WorkState.ACTIVE,'NATIVE_REQUEST_FRONTIER')

@@ -11,6 +11,7 @@ from codexia_manual_agent.role_core import RoleRunState,project_role_runs
 from codexia_manual_agent.work_core import WorkState
 from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
 from codexia_manual_agent.standalone_host import composition as h
+from codexia_manual_agent.standalone_host.pinned_context import Context
 from tools import dw92b_native_host_v1 as native, dw92b_dynamic_work_v1 as dynamic, dw92a_iterative_work_v1 as old, dw89_program_v1 as j
 
 
@@ -86,7 +87,7 @@ class ReviewedWorkHost(native.NativeHost):
         return False
 
     def composed(self,roles=()):
-        return h.ComposedWorkHost(store=self.store,selector=self.provider.selector,plugin_service=self.provider,instructions=self.provider,context=old.Context(self.store,self.wid,self.provider),cognition_routes=roles,capability_routes=tuple(h.CapabilityRoute(b,op,self.host_id,lambda n:self if self.room(self.cap_cost(n.need)) else None) for b,op in self.contract.OPERATIONS.items()))
+        return h.ComposedWorkHost(store=self.store,selector=self.provider.selector,plugin_service=self.provider,instructions=self.provider,context=Context(self.store,self.wid,self.provider),cognition_routes=roles,capability_routes=tuple(h.CapabilityRoute(b,op,self.host_id,lambda n:self if self.room(self.cap_cost(n.need)) else None) for b,op in self.contract.OPERATIONS.items()))
 
     def drive(self,*,max_steps):
         out=super().drive(max_steps=max_steps)

@@ -3,11 +3,14 @@
 Domain-specific context validation is supplied by the concrete host. This
 mixin introduces no new authority, transport, or persisted state.
 """
-from codexia_manual_agent.role_core import RoleRunState, project_role_runs
+from dataclasses import asdict
+from codexia_manual_agent.role_core import CognitionRequest, RoleRunState, project_role_runs
+from codexia_manual_agent.workflow_orchestration.role_cognition import RoleCognitionMaterializationService as Materializer
+from codexia_manual_agent.standalone_host.pinned_context import Context
 from codexia_manual_agent.work_core import WorkState
 from codexia_manual_agent.standalone_host import program_authority as j
 from codexia_manual_agent.standalone_host.persistent_cognition import (
-    PersistentCognitionPort, SingleTurnCognitionAuthority as Ledger,
+    PersistentCognitionPort, SingleTurnCognitionAuthority as Ledger, SingleTurnGrant,
 )
 
 
@@ -19,7 +22,21 @@ def request_cost(request):
 
 
 
-class NativeReservationMixin:
+class NativeRequestMixin:
+    """Exact durable request reconstruction and grant binding."""
+
+    def request_for(self,role,events):
+        record=Materializer._durable_request_record(events=events,request_id=role.request_id)
+        return CognitionRequest.from_durable_dict(record,instructions=self.provider.resolve(role.run.binding),context=Context(self.store,self.wid,self.provider).resolve(role.run.context))
+
+    def reservation_material(self,grant):
+        return dict(kind='native-cognition-reservation',grant=asdict(grant),grant_sha256=grant.digest)
+
+    def make_grant(self,role,req,a):
+        return SingleTurnGrant.for_request(req,role_id=role.run.binding.role_id,conversation_id=a['conversation_id'],parent_message_id=a['parent_message_id'],expires_unix=self.journal.config['expires'],reasoning_effort=self.scope['reasoning_effort'])
+
+
+class NativeReservationMixin(NativeRequestMixin):
     """One reservation and no-replay fence for native and reviewed hosts."""
 
     def validate_native_context(self,role,req,ev):
