@@ -9,6 +9,7 @@ from codexia_manual_agent.standalone_host.persistent_cognition import (PORT_ID, 
 from codexia_manual_agent.workflow_orchestration.role_cognition import RoleCognitionMaterializationService as Materializer
 from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
 from codexia_manual_agent.work_core import WorkState
+from codexia_manual_agent.standalone_host.native_reservation import NativeReservationMixin, request_cost
 from tools import dw92a_native_cognition_v1 as native, dw92a_iterative_work_v1 as old, dw92b_dynamic_host_v1 as dynamic, dw92b_dynamic_work_v1 as p, dw89_program_v1 as j, dw84_host_composition_v1 as h
 
 
@@ -41,14 +42,9 @@ def lane(role):
     return 'worker' if rid in ('dw92b-plan','dw92b-interpret') else 'controller'
 
 
-def request_cost(request):
-    ctx=j.strict(request.context,limit=180000);cost={'sends':1}
-    if ctx['repair'] is not None:cost['repairs']=1
-    elif ctx['stage']=='plan':cost['cycles']=1
-    return cost
 
 
-class NativeHost(dynamic.Host):
+class NativeHost(NativeReservationMixin, dynamic.Host):
     """Dynamic Pack controls all decisions; parent ledger only authorizes effects."""
     port_id=PORT_ID
     request_for=native.NativeHost.request_for
@@ -100,31 +96,9 @@ class NativeHost(dynamic.Host):
         req=self.request_for(role,events);a=anchors[lane(role)]
         return req,self.make_grant(role,req,a),a
 
-    def port_for(self,role):
-        snap,ev=self.view();j.require(role.state is RoleRunState.REQUESTED and role in project_role_runs(ev) and snap.state is WorkState.ACTIVE,'NATIVE_REQUEST_FRONTIER')
-        req,grant,anchor=self.exact_grant(role,ev)
-        cost=request_cost(req);j.require(cost==self.role_cost() and self.room(cost),'NATIVE_SEND_BUDGET')
+    def validate_native_context(self,role,req,ev):
         next_,covered,trace,_=self.semantic_frontier(ev)
         j.require(next_['kind']=='role' and role.run.binding==self.provider.roles[p.STAGES.index(next_['stage'])] and req.context==p.material(self.provider.profile,self.wid,trace,next_,covered),'ROLE_CONTEXT_CHANGED')
-        j.require(self.latest(anchor['conversation_id'])==anchor,'NATIVE_ANCHOR_CHANGED')
-        # Any pre-existing native grant is recovery-only, even without handoff.
-        path=Ledger.ledger_path(self.store,req.request_id);j.require(not path.exists(),'NATIVE_LEDGER_EXISTS_NO_REPLAY')
-        mat=self.reservation_material(grant);expected=dict(reservation_sha256=grant.digest,external_outcome_verified=False)
-        # A committed reservation is not evidence of an external response.
-        j.require(not any(x['kind']=='intent' and x['data']['key']==req.request_id for x in self.journal.events()),'NATIVE_RESERVATION_EXISTS_NO_REPLAY')
-        raw=self.journal.effect(req.request_id,mat,cost,lambda _:expected,lambda x:x)
-        j.require(raw==expected,'NATIVE_RESERVATION_RECEIPT');self.check_reservation(grant,req,active=True)
-        ledger=Ledger.admit(path,self.store,grant,approved_digest=grant.digest);owner=self
-        class Guard:
-            def send_once(self,actual,prompt):
-                j.require(actual==grant,'NATIVE_CHILD_CHANGED');owner.check_reservation(actual,req,active=True)
-                j.require(owner.latest(anchor['conversation_id'])==anchor,'NATIVE_ANCHOR_CHANGED')
-                owner.check_reservation(actual,req,active=True)
-                return owner.transport.send_once(actual,prompt)
-        class Port(PersistentCognitionPort):
-            def complete(self,request):
-                out=super().complete(request);owner.after_native_receipt();return out
-        return Port(ledger,Guard())
 
     def recover(self):
         snap,ev=self.view();frontier=project_durable_work_yield(self.wid,store=self.store)

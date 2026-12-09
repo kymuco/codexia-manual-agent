@@ -27,30 +27,9 @@ class ReviewedWorkHost(native.NativeHost):
         roles=[r for r in project_role_runs(events) if r.state is RoleRunState.COMPLETED];caps=[n for n in project_capability_needs(events) if n.state is CapabilityNeedState.SUCCEEDED]
         trace=dynamic.trace_of(roles,caps);next_,covered=self.contract.replay(self.provider.profile,self.wid,trace,caps);return next_,covered,trace,caps
 
-    def port_for(self,role):
-        # Same exact reservation/fence protocol as NativeHost v1; only the
-        # Pack-specific context comparison differs. Do not mutate historical v1.
-        snap,ev=self.view();j.require(role.state is RoleRunState.REQUESTED and role in project_role_runs(ev) and snap.state is WorkState.ACTIVE,'NATIVE_REQUEST_FRONTIER')
-        req,grant,anchor=self.exact_grant(role,ev);cost=native.request_cost(req)
-        j.require(cost==self.role_cost() and self.room(cost),'NATIVE_SEND_BUDGET')
+    def validate_native_context(self,role,req,ev):
         next_,_,trace,_=self.semantic_frontier(ev)
         j.require(next_['kind']=='role' and role.run.binding==self.provider.roles[self.contract.STAGES.index(next_['stage'])] and req.context==self.contract.material(self.provider.profile,self.wid,trace,next_),'EXEC_ROLE_CONTEXT_CHANGED')
-        j.require(self.latest(anchor['conversation_id'])==anchor,'NATIVE_ANCHOR_CHANGED')
-        path=native.Ledger.ledger_path(self.store,req.request_id);j.require(not path.exists(),'NATIVE_LEDGER_EXISTS_NO_REPLAY')
-        mat=self.reservation_material(grant);expected=dict(reservation_sha256=grant.digest,external_outcome_verified=False)
-        j.require(not any(x['kind']=='intent' and x['data']['key']==req.request_id for x in self.journal.events()),'NATIVE_RESERVATION_EXISTS_NO_REPLAY')
-        raw=self.journal.effect(req.request_id,mat,cost,lambda _:expected,lambda x:x)
-        j.require(raw==expected,'NATIVE_RESERVATION_RECEIPT');self.check_reservation(grant,req,active=True)
-        ledger=native.Ledger.admit(path,self.store,grant,approved_digest=grant.digest);owner=self
-        class Guard:
-            def send_once(self,actual,prompt):
-                j.require(actual==grant,'NATIVE_CHILD_CHANGED');owner.check_reservation(actual,req,active=True)
-                j.require(owner.latest(anchor['conversation_id'])==anchor,'NATIVE_ANCHOR_CHANGED');owner.check_reservation(actual,req,active=True)
-                return owner.transport.send_once(actual,prompt)
-        class Port(native.PersistentCognitionPort):
-            def complete(self,request):
-                out=super().complete(request);owner.after_native_receipt();return out
-        return Port(ledger,Guard())
 
     def submit(self,request):
         hand=request.handoff;ev=self.validate_frontier(hand);n=request.need;need=n.need

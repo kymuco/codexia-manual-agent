@@ -18,3 +18,15 @@ def test_domain_contracts_and_effects_remain_distinct():
     assert len({host.contract for host in hosts}) == 3
     assert len({host.execute_capability for host in hosts}) == 3
     assert len({host.verify_effect for host in hosts}) == 3
+
+
+def test_native_and_reviewed_hosts_share_installed_reservation():
+    from codexia_manual_agent.standalone_host.native_reservation import (
+        NativeReservationMixin, request_cost,
+    )
+    from tools import dw92b_native_host_v1 as native
+    assert native.request_cost is request_cost
+    assert native.NativeHost.port_for is NativeReservationMixin.port_for
+    for host in (reviewed.Host, adaptive.Host, research.Host):
+        assert host.port_for is NativeReservationMixin.port_for
+        assert host.validate_native_context is not native.NativeHost.validate_native_context
