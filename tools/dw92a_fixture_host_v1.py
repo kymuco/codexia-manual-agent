@@ -106,12 +106,7 @@ class Host:
 
     def receipt(self,key,hand,cost):
         """Read only. Never call Journal.effect to recover an ambiguous intent."""
-        rows=self.journal.events()
-        intents=[e['data'] for e in rows if e['kind']=='intent' and e['data']['key']==key]
-        receipts=[e['data'] for e in rows if e['kind']=='receipt' and e['data']['key']==key]
-        j.require(intents==[dict(key=key,request_sha256=j.digest(self.request_data(hand)),cost=cost)],'RECOVERY_INTENT_CHANGED')
-        j.require(len(receipts)==1 and receipts[0]['raw_sha256']==j.digest(receipts[0]['raw']),'RECOVERY_RECEIPT_MISSING_OR_CHANGED')
-        return receipts[0]['raw']
+        return self.journal.read_receipt(key,self.request_data(hand),cost)
 
     def validate_frontier(self,hand):
         snap,ev=self.view();j.require(snap.state is WorkState.ACTIVE and snap.last_event_digest==hand.to_event().event_digest,'HANDOFF_FRONTIER_CHANGED')

@@ -169,6 +169,20 @@ class Journal:
                 events=self._read(db);require(events[-1]['kind']!='stop','PROGRAM_STOPPED')
                 self._append(db,events,'receipt',dict(key=key,raw=receipt,raw_sha256=digest(receipt)))
         self.alive();return validate(receipt)
+    def read_receipt(self,key,request,cost):
+        """Recover an exact recorded receipt, without authorizing new effects.
+
+        Read-only with respect to journal events and budget. Expiry or revocation
+        does not prevent observation of a previously recorded outcome. Callers
+        still validate the canonical Work frontier and semantic outcome.
+        """
+        rows=self.events()
+        intents=[e['data'] for e in rows if e['kind']=='intent' and e['data']['key']==key]
+        receipts=[e['data'] for e in rows if e['kind']=='receipt' and e['data']['key']==key]
+        require(intents==[dict(key=key,request_sha256=digest(request),cost=cost)],'RECOVERY_INTENT_CHANGED')
+        require(len(receipts)==1 and receipts[0]['raw_sha256']==digest(receipts[0]['raw']),'RECOVERY_RECEIPT_MISSING_OR_CHANGED')
+        return receipts[0]['raw']
+
     def checkpoint(self,key,value):
         self.alive()
         data=dict(key=key,value=value,value_sha256=digest(value))
