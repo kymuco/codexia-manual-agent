@@ -43,3 +43,24 @@ def test_native_request_primitives_and_context_are_installed():
         expected = getattr(NativeRequestMixin, name)
         for host in (fixture.NativeHost, native.NativeHost, reviewed.Host, adaptive.Host, research.Host):
             assert getattr(host, name) is expected
+
+
+def test_native_progression_uses_installed_implementation():
+    from codexia_manual_agent.standalone_host.native_progression import NativeProgressionMixin
+    from tools import dw92b_native_host_v1 as native
+    from tools import dw92a_native_cognition_v1 as fixture
+    assert issubclass(native.NativeHost, NativeProgressionMixin)
+    assert not issubclass(fixture.NativeHost, NativeProgressionMixin)
+    for name in ("check_reservation", "exact_grant", "recover", "drive"):
+        assert getattr(native.NativeHost, name) is getattr(NativeProgressionMixin, name)
+    for host in (reviewed.Host, adaptive.Host, research.Host):
+        for name in ("check_reservation", "exact_grant"):
+            assert getattr(host, name) is getattr(NativeProgressionMixin, name)
+
+
+def test_fixture_transport_never_reads_cwa_recovery():
+    from types import SimpleNamespace
+    from tools import dw92b_native_host_v1 as native
+    for mode in ("fixture-transport", "supervisor-live"):
+        owner = SimpleNamespace(scope={"mode": mode})
+        assert native.NativeHost.recover_saved_turn(owner, object(), object()) is None
