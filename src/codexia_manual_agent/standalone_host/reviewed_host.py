@@ -119,3 +119,9 @@ class ReviewedWorkHost(ReviewedWorkMixin, NativeProgressionMixin, PinnedWorkBudg
     """Installed reviewed host composition; concrete adapters supply scope and effects."""
     port_id=PORT_ID
     native_lane=staticmethod(pinned_lane)
+
+    def recover_saved_turn(self,pending,grant):
+        if self.scope['mode']!='cwa-unified-live':return None
+        reader=getattr(self,'saved_turn_reader',None)
+        j.require(callable(reader),'REVIEWED_SAVED_TURN_READER_REQUIRED')
+        return reader(self.store,pending,grant)
