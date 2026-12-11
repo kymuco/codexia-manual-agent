@@ -20,9 +20,8 @@ from tools import dw85_standalone_driver_v1 as rt
 from tools import dw87d_live_smoke_cli_v1 as live
 
 REQUEST='codexia.dw92c.development-request.v1'
-PLAN='codexia.dw92c.admission-plan.v1'
+from codexia_manual_agent.standalone_host.admission import Admission, PLAN, TTL
 FIELDS={'schema','pack','purpose','repository','paths','edit_paths','execution','max_rounds','chats','transport'}
-TTL=1800
 
 
 def normalize(request):
@@ -107,43 +106,25 @@ def scope_for(request,latest):
     scope=dict(mode=mode,anchors=anchors,transport=settings,reasoning_effort='high');dev.host.native.validate_scope(scope);return scope
 
 
-def free_chats(registry,request):
-    for wid in reg.ids(registry):
-        record=reg.entry(registry,wid);s,*_=reg.load_session(record['root'])
-        j.require(not set(request['chats'].values()).intersection(a['conversation_id'] for a in s['scope']['anchors'].values()),'ADMISSION_CHAT_IN_USE')
+def create_session(request,root,profile,scope,workflow,*,now):
+    if request['pack']=='reviewed-research':return research.create(root,profile,scope,workflow,now=now)
+    return (adaptive.create if request['pack']=='adaptive-development' else dev.create)(root,profile,scope,now=now)
+
+
+def _admission():
+    return Admission(reg,normalize=normalize,pin=pin,scope_for=scope_for,
+                     create_session=create_session,owner_lock=rt.owner)
+
+
+def free_chats(registry,request):return _admission().free_chats(registry,request)
 
 
 def make_plan(registry,request,*,api,latest,now=None):
-    registry,pilots=reg.base(registry);request=normalize(request)
-    free_chats(registry,request)
-    profile,workflow=pin(request,api);scope=scope_for(request,latest)
-    now=int(time.time()) if now is None else now
-    body=dict(schema=PLAN,plan_id=str(uuid4()),registry=str(registry),pilots=str(pilots),created=now,expires=now+TTL,request=request,profile=profile.manifest,workflow=workflow,scope=scope,authority='none; local admission only; separate START required')
-    plan=dict(body,plan_sha256=j.digest(body));j.require(len(j.canonical(plan).encode())<262144,'ADMISSION_PLAN_SIZE');return plan
+    return _admission().make_plan(registry,request,api=api,latest=latest,now=now)
 
 
 def submit(registry,plan,approval,*,api,latest,now=None):
-    registry,pilots=reg.base(registry);clock=time.time if now is None else lambda:now;now=int(clock())
-    j.require(type(plan) is dict and set(plan)=={'schema','plan_id','registry','pilots','created','expires','request','profile','workflow','scope','authority','plan_sha256'} and plan['schema']==PLAN and plan['authority']=='none; local admission only; separate START required','ADMISSION_PLAN_FIELDS')
-    j.require(approval==plan['plan_sha256']==j.digest({k:v for k,v in plan.items() if k!='plan_sha256'}),'ADMISSION_EXACT_PLAN_REQUIRED')
-    j.require(plan['registry']==str(registry) and plan['pilots']==str(pilots),'ADMISSION_REGISTRY_CHANGED')
-    j.require(type(plan['created']) is int and type(plan['expires']) is int and plan['expires']==plan['created']+TTL and plan['created']<=now<plan['expires'],'ADMISSION_PLAN_EXPIRED')
-    pid=reg.identity(plan['plan_id']);request=normalize(plan['request']);j.require(request==plan['request'],'ADMISSION_REQUEST_CHANGED')
-    root=pilots/('dw92c-admission-'+pid)
-    with rt.owner(registry):
-        j.require(not root.exists() and not root.is_symlink(),'ADMISSION_ROOT_EXISTS_DO_NOT_RECREATE')
-        free_chats(registry,request)
-        profile,workflow=pin(request,api);scope=scope_for(request,latest)
-        j.require(profile.manifest==plan['profile'] and workflow==plan['workflow'] and scope==plan['scope'],'ADMISSION_BASIS_CHANGED')
-        admission_time=int(clock());j.require(plan['created']<=admission_time<plan['expires'],'ADMISSION_PLAN_EXPIRED')
-        if request['pack']=='reviewed-research':session=research.create(root,profile,scope,workflow,now=admission_time)
-        else:session=(adaptive.create if request['pack']=='adaptive-development' else dev.create)(root,profile,scope,now=admission_time)
-    # Existing registry registration obtains its own owner lock. If interrupted,
-    # the ungranted root remains; operator may register that exact session once.
-    record=reg.register(registry,root,session['session_sha256'])
-    view=reg.status(registry,session['work_id'])
-    j.require(view['observed_phase']=='approval_required' and view['grant_admitted'] is False,'ADMISSION_UNEXPECTED_GRANT')
-    return dict(work_id=record['work_id'],root=str(root),session_sha256=record['session_sha256'],plan_sha256=approval,observed_phase=view['observed_phase'],execution_authorized=False,model_sends=0,github_writes=0)
+    return _admission().submit(registry,plan,approval,api=api,latest=latest,now=now)
 
 
 def adapters(request):
