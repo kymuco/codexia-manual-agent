@@ -64,3 +64,18 @@ def test_fixture_transport_never_reads_cwa_recovery():
     for mode in ("fixture-transport", "supervisor-live"):
         owner = SimpleNamespace(scope={"mode": mode})
         assert native.NativeHost.recover_saved_turn(owner, object(), object()) is None
+
+
+def test_reviewed_mechanics_and_projections_are_installed():
+    from codexia_manual_agent.standalone_host.reviewed_host import ReviewedWorkMixin
+    from codexia_manual_agent.standalone_host import reviewed_projection as projection
+    from tools import dw92a_iterative_work_v1 as old, dw92b_dynamic_work_v1 as dynamic
+    from tools.dw92b_reviewed_host_common_v1 import ReviewedWorkHost
+    assert issubclass(ReviewedWorkHost, ReviewedWorkMixin)
+    for name in ("semantic_frontier", "validate_native_context", "submit", "recover", "register_one", "composed", "drive"):
+        for host in (reviewed.Host, adaptive.Host, research.Host):
+            assert getattr(host, name) is getattr(ReviewedWorkMixin, name)
+    for name in ("plain", "same", "role_ref", "outcome_ref"):
+        assert getattr(old, name) is getattr(projection, name)
+    for name in ("trace_of", "evidence"):
+        assert getattr(dynamic, name) is getattr(projection, name)

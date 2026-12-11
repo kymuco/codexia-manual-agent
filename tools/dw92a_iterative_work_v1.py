@@ -19,6 +19,7 @@ from codexia_manual_agent.role_core import ContextProjection, RoleBinding, RoleR
 from codexia_manual_agent.standalone_work import StandaloneWorkSelector
 from codexia_manual_agent.workflow_core import WorkflowBinding, project_workflow_runs
 from codexia_manual_agent.standalone_host.pinned_context import Context  # Compatibility export.
+from codexia_manual_agent.standalone_host.reviewed_projection import plain, same, role_ref, outcome_ref
 from tools.dw89_program_v1 import Blocked, canonical, digest, hex64, require, strict
 
 VERSION = '1.0.0'
@@ -37,14 +38,6 @@ def sha(text):
     return sha256(text.encode('utf-8')).hexdigest()
 
 
-def plain(value):
-    # Core JSON observations may use MappingProxyType and tuples.
-    from collections.abc import Mapping
-    if isinstance(value, Mapping):
-        return {k: plain(v) for k, v in value.items()}
-    if isinstance(value, (tuple, list)):
-        return [plain(v) for v in value]
-    return value
 
 
 @dataclass(frozen=True)
@@ -87,18 +80,8 @@ SEAL = CapabilityBinding.create(capability_id='dw92a-fixture-review', version=VE
 OPERATIONS = {ACTION: 'fixture-action', SEAL: 'fixture-review'}
 
 
-def role_ref(role):
-    require(role.state is RoleRunState.COMPLETED, 'ROLE_NOT_COMPLETE')
-    return dict(role_id=role.run.binding.role_id, run_id=role.run.role_run_id,
-                request_digest=role.request_digest, context_sha256=role.run.context.content_digest,
-                text=role.output_text, output_sha256=sha(role.output_text))
 
 
-def outcome_ref(cap):
-    require(cap.state is CapabilityNeedState.SUCCEEDED and cap.outcome is not None, 'CAPABILITY_UNVERIFIED')
-    return dict(need_id=cap.need.need_id, need_digest=cap.need.need_digest,
-                outcome_id=cap.outcome.outcome_id, outcome_digest=cap.outcome.outcome_digest,
-                operation=cap.need.operation, observation=plain(cap.outcome.observation))
 
 
 def evidence(cap):
@@ -108,9 +91,6 @@ def evidence(cap):
                               locator=f'work-event://{cap.need.work_id}/{cap.outcome.outcome_id}')
 
 
-def same(a, b):
-    """JSON type-sensitive equality: 14.0 != 14, true != 1."""
-    return canonical(plain(a)) == canonical(plain(b))
 
 
 def decode(ref, stage, profile=None):

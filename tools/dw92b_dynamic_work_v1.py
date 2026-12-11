@@ -11,6 +11,7 @@ from codexia_manual_agent.pack_core import PackBinding, PackMemberBinding, PackM
 from codexia_manual_agent.role_core import ContextProjection, RoleBinding, RoleRun, RoleRunState
 from codexia_manual_agent.standalone_work import StandaloneWorkSelector
 from codexia_manual_agent.workflow_core import WorkflowBinding
+from codexia_manual_agent.standalone_host.reviewed_projection import evidence, trace_of
 from tools import dw92a_iterative_work_v1 as old, dw92b_capabilities_v1 as cap
 from tools.dw89_program_v1 import Blocked, canonical, digest, require, strict, hex64
 
@@ -52,15 +53,8 @@ class Profile:
     def identity(self): return digest(self.manifest)
 
 
-def evidence(n):
-    return EvidenceRef.create(evidence_id=n.outcome.outcome_id,evidence_digest=n.outcome.outcome_digest,evidence_kind='dw92b-verified-observation',locator=f'work-event://{n.need.work_id}/{n.outcome.outcome_id}')
 
 
-def trace_of(roles,caps):
-    entries=[(r.run.start_revision,dict(role=old.role_ref(r))) for r in roles]
-    entries += [(n.need.start_revision,dict(capability=old.outcome_ref(n))) for n in caps]
-    require(len({i for i,_ in entries})==len(entries),'TRACE_ORDER')
-    return [v for _,v in sorted(entries,key=lambda x:x[0])]
 
 
 def role_next(stage,round_,repair=None): return dict(kind='role',stage=stage,round=round_,repair=repair)
