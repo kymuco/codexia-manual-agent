@@ -38,8 +38,17 @@ def test_installed_admission_rejects_changed_basis_before_creation(env):
     admission=Admission(registry,normalize=legacy.normalize,pin=legacy.pin,
                         scope_for=legacy.scope_for,create_session=forbidden)
     plan=admission.make_plan(reg,request,api=api,latest=responses.__getitem__,now=100)
-    api.refs["main"]="d"*40
-    with pytest.raises(j.Blocked):
+    # Model a valid new commit with unchanged tree and workflow bytes.
+    # Keep the fixture's commit lookup, ref and read profile consistent.
+    new_head="9"*40
+    assert new_head!=api.git.commit
+    api.git=legacy.prep.GitProfile.restore(dict(api.git.manifest,commit=new_head))
+    api.read.profile=api.git
+    api.refs["main"]=new_head
+    refreshed,workflow=legacy.pin(legacy.normalize(request),api)
+    assert refreshed.manifest["basis"]["profile"]["commit"]==new_head
+    assert refreshed.manifest!=plan["profile"] and workflow==plan["workflow"]
+    with pytest.raises(j.Blocked,match="ADMISSION_BASIS_CHANGED"):
         admission.submit(reg,plan,plan["plan_sha256"],api=api,
                          latest=responses.__getitem__,now=101)
     assert not list(pilots.iterdir()) and not registry.ids(reg) and not api.writes
