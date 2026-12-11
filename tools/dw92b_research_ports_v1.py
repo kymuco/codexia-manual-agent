@@ -14,26 +14,9 @@ from urllib.request import Request
 
 from tools import dw89_program_v1 as j, dw89_short_protocol_v1 as science, dw89_remote_entry_v1 as entry, dw89_deployment_v1 as deployment, dw88_research_remote_v1 as previous, dw87e_regime_workflow_v1 as workflow, dw87e_regime_campaign_v1 as campaign, dw92b_preparation_ports_v1 as prep
 
-check=j.require
-MODEL_STEPS=49152
-DEPLOYMENT_FIELDS={'head','workflow_id','workflow_sha256','audit_sha256'}
-
-def deployment_identity(value):
-    check(type(value) is dict and DEPLOYMENT_FIELDS<=set(value),'RESEARCH_DEPLOYMENT')
-    out={k:value[k] for k in DEPLOYMENT_FIELDS}
-    check(prep.hex40(out['head']) and workflow.positive_int(out['workflow_id']) and j.hex64(out['workflow_sha256']) and j.hex64(out['audit_sha256']),'RESEARCH_DEPLOYMENT_IDENTITY')
-    return out
-
-def request_identity(params,scope):
-    check(type(params) is dict and set(params)=={'work_id','profile_sha256','plan','trace_sha256'} and j.hex64(params['profile_sha256']) and j.hex64(params['trace_sha256']),'RESEARCH_REQUEST_FIELDS')
-    from tools.dw92b_execution_ports_v1 import branch_for
-    branch_for(params['work_id']);plan=science.check_plan(params['plan']);check(plan['cycle'] in (0,1),'RESEARCH_CYCLE')
-    check(deployment_identity(scope)==scope,'RESEARCH_DEPLOYMENT_SCOPE')
-    return j.digest(dict(request=params,deployment=scope))
-
-def expected_identity(params,scope,rid):
-    check(workflow.positive_int(rid),'RESEARCH_RUN_ID')
-    return dict(campaign_id=request_identity(params,scope),head=scope['head'],run_id=rid,attempt=1,audit_sha256=scope['audit_sha256'],workflow_sha256=scope['workflow_sha256'])
+from codexia_manual_agent.standalone_host.research_identity import (
+    check, MODEL_STEPS, DEPLOYMENT_FIELDS, deployment_identity, request_identity, expected_identity, verify_summary,
+)
 
 def verify_run(row,params,scope,rid,*,complete):
     ident=expected_identity(params,scope,rid)
@@ -64,13 +47,6 @@ def verify_archive(params,scope,rid,meta,raw):
     verification=workflow.parse_exact(files['manifest.json'])['verification'];check(verification['model_steps']==MODEL_STEPS,'RESEARCH_MODEL_STEPS')
     out=dict(schema='codexia.dw92b.research-verified.v1',identity=ident,artifact=meta,protocol_sha256=plan['protocol_sha256'],result_sha256=result['result_sha256'],assessment=result['assessment'],checks=result['checks'],aggregates=result['aggregates'],replay=verification,model_steps=MODEL_STEPS,scientific_validity_verified=False,execution_authorized=False)
     check(len(j.canonical(out).encode())<=36000,'RESEARCH_SUMMARY_LIMIT');return out
-
-def verify_summary(params,scope,value):
-    check(type(value) is dict and set(value)=={'schema','identity','artifact','protocol_sha256','result_sha256','assessment','checks','aggregates','replay','model_steps','scientific_validity_verified','execution_authorized'},'RESEARCH_SUMMARY_FIELDS')
-    ident=value['identity'];check(value['schema']=='codexia.dw92b.research-verified.v1' and ident==expected_identity(params,scope,ident['run_id']) and value['protocol_sha256']==params['plan']['protocol_sha256'] and j.hex64(value['result_sha256']) and value['assessment'] in ('hypothesis_pass','hypothesis_fail'),'RESEARCH_SUMMARY_BINDING')
-    meta=value['artifact'];check(type(meta) is dict and set(meta)=={'id','sha256','size'} and workflow.positive_int(meta['id']) and j.hex64(meta['sha256']) and type(meta['size']) is int and 0<meta['size']<=workflow.MAX_ZIP,'RESEARCH_SUMMARY_ARTIFACT')
-    checks=value['checks'];check(type(checks) is dict and len(checks)==16+sum(2*(len(x)-1) for x in params['plan']['schedules']) and all(type(x) is bool for x in checks.values()) and (value['assessment']=='hypothesis_pass')==all(checks.values()),'RESEARCH_SUMMARY_GATES')
-    check(value['model_steps']==MODEL_STEPS and value['replay']['model_steps']==MODEL_STEPS and value['scientific_validity_verified'] is False and value['execution_authorized'] is False and type(value['aggregates']) is list and len(j.canonical(value).encode())<=36000,'RESEARCH_SUMMARY_SCOPE');return value
 
 class Port:
     """Effect adapter uses only trusted typed methods; no model-provided URL or code.
