@@ -21,6 +21,24 @@ from codexia_manual_agent.workflow_orchestration import project_durable_work_yie
 from codexia_manual_agent.workflow_orchestration.role_cognition import RoleCognitionMaterializationService as Materializer
 
 
+def pinned_lane(role):
+    rid=role.run.binding.role_id
+    j.require(rid in tuple('dw92b-'+stage for stage in ('plan','critique','interpret','review')),'NATIVE_ROLE_SCOPE')
+    return 'worker' if rid in ('dw92b-plan','dw92b-interpret') else 'controller'
+
+
+class PinnedWorkBudgetMixin:
+    """Existing pinned role and capability budget accounting."""
+
+    def role_cost(self):
+        _,ev=self.view();next_,_,_,_=self.semantic_frontier(ev);j.require(next_['kind']=='role','ROLE_COST_FRONTIER')
+        cost={'sends':1}
+        if next_['repair'] is not None:cost['repairs']=1
+        elif next_['stage']=='plan':cost['cycles']=1
+        return cost
+    def cap_cost(self,need):return {'dispatches':1,'steps':1}
+
+
 class NativeProgressionMixin(NativeReservationMixin):
     """Shared product-native grant reconstruction, recovery and drive."""
 

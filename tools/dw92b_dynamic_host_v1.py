@@ -13,6 +13,7 @@ from codexia_manual_agent.work_core import SqliteWorkStore, WorkState
 from codexia_manual_agent.workflow_core import project_workflow_runs
 from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
 from codexia_manual_agent.standalone_host.journaled_host import JournaledWorkHost
+from codexia_manual_agent.standalone_host.native_progression import PinnedWorkBudgetMixin
 from tools import dw92a_iterative_work_v1 as old, dw92b_dynamic_work_v1 as p, dw92b_capabilities_v1 as cap, dw89_program_v1 as j, dw84_host_composition_v1 as h
 
 PORT_ID='dw92b.injected.cognition.v1'
@@ -27,7 +28,7 @@ def config_for(store,provider,wid,root,*,budget,created,expires):
     return dict(schema='codexia.dw89.program.v1',objective=snap.work.objective,basis_sha256=j.digest(dict(work=snap.work.work_digest,pack=provider.pack.binding_digest,workflow=runs[0].run.run_digest,store=str(store.path.resolve()),root=str(root))),registry=[dict(cognition=PORT_ID,capability=HOST_ID,profile=provider.profile.manifest,root=str(root),read_compute_only=True)],budget=asdict(budget),created=created,expires=expires)
 
 
-class Host(JournaledWorkHost):
+class Host(PinnedWorkBudgetMixin, JournaledWorkHost):
     def __init__(self,store,provider,wid,journal,*,root,cognition,reader=cap.local_read,after_receipt=None):
         j.require(type(store) is SqliteWorkStore and type(provider) is p.Provider,'DYNAMIC_HOST_REQUIRED')
         self.store,self.provider,self.wid,self.journal=store,provider,wid,journal
@@ -57,13 +58,6 @@ class Host(JournaledWorkHost):
         next_,covered=p.replay(self.provider.profile,self.wid,trace,caps)
         return next_,covered,trace,caps
 
-    def role_cost(self):
-        _,ev=self.view();next_,_,_,_=self.semantic_frontier(ev);j.require(next_['kind']=='role','ROLE_COST_FRONTIER')
-        cost={'sends':1}
-        if next_['repair'] is not None:cost['repairs']=1
-        elif next_['stage']=='plan':cost['cycles']=1
-        return cost
-    def cap_cost(self,need):return {'dispatches':1,'steps':1}
 
     def complete(self,request):
         hand=request.handoff;ev=self.validate_frontier(hand);req=request.request

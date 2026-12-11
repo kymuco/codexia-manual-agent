@@ -10,7 +10,8 @@ from codexia_manual_agent.workflow_orchestration.role_cognition import RoleCogni
 from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
 from codexia_manual_agent.work_core import WorkState
 from codexia_manual_agent.standalone_host.native_reservation import NativeReservationMixin, request_cost
-from codexia_manual_agent.standalone_host.native_progression import NativeProgressionMixin
+from codexia_manual_agent.standalone_host.native_progression import NativeProgressionMixin, pinned_lane as lane
+from tools.dw92b_native_transport_compat_v1 import recover_saved_turn
 from codexia_manual_agent.standalone_host.pinned_context import Context
 from codexia_manual_agent.standalone_host import program_authority as j, composition as h
 from tools import dw92b_dynamic_host_v1 as dynamic, dw92b_dynamic_work_v1 as p
@@ -39,10 +40,7 @@ def config_for(store,provider,wid,root,scope,*,budget,created,expires):
     return cfg
 
 
-def lane(role):
-    rid=role.run.binding.role_id
-    j.require(rid in tuple('dw92b-'+stage for stage in p.STAGES),'NATIVE_ROLE_SCOPE')
-    return 'worker' if rid in ('dw92b-plan','dw92b-interpret') else 'controller'
+
 
 
 
@@ -75,11 +73,7 @@ class NativeHost(NativeProgressionMixin, dynamic.Host):
         next_,covered,trace,_=self.semantic_frontier(ev)
         j.require(next_['kind']=='role' and role.run.binding==self.provider.roles[p.STAGES.index(next_['stage'])] and req.context==p.material(self.provider.profile,self.wid,trace,next_,covered),'ROLE_CONTEXT_CHANGED')
 
-    def recover_saved_turn(self,pending,grant):
-        if self.scope['mode']=='cwa-unified-live':
-            from tools import dw92d_native_transport_v1 as unified
-            return unified.recover_saved(self.store,pending,grant)
-        return None
+    recover_saved_turn=recover_saved_turn
 
     def composed(self,roles=()):
         return h.ComposedWorkHost(store=self.store,selector=self.provider.selector,plugin_service=self.provider,instructions=self.provider,context=Context(self.store,self.wid,self.provider),cognition_routes=roles,capability_routes=tuple(h.CapabilityRoute(b,op,dynamic.HOST_ID,lambda n:self if self.room(self.cap_cost(n.need)) else None) for b,op in p.OPERATIONS.items()))

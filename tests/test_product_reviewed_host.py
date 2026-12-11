@@ -79,3 +79,38 @@ def test_reviewed_mechanics_and_projections_are_installed():
         assert getattr(old, name) is getattr(projection, name)
     for name in ("trace_of", "evidence"):
         assert getattr(dynamic, name) is getattr(projection, name)
+
+
+def test_reviewed_host_has_no_historical_dynamic_execution_ancestry():
+    from codexia_manual_agent.standalone_host.reviewed_host import ReviewedWorkHost as Installed
+    from codexia_manual_agent.standalone_host.native_progression import PinnedWorkBudgetMixin, pinned_lane
+    from tools import dw92b_native_host_v1 as native, dw92b_dynamic_host_v1 as dynamic
+    assert native.lane is pinned_lane
+    for host in (reviewed.Host, adaptive.Host, research.Host):
+        assert issubclass(host, Installed)
+        assert not issubclass(host, native.NativeHost)
+        assert not issubclass(host, dynamic.Host)
+        assert not hasattr(host, "complete")  # No injected cognition entrypoint.
+        assert not hasattr(host, "admit")  # No dynamic admission entrypoint.
+        assert host.native_lane is pinned_lane
+        assert host.role_cost is PinnedWorkBudgetMixin.role_cost
+        assert host.recover_saved_turn is native.NativeHost.recover_saved_turn
+    assert reviewed.Host.cap_cost is adaptive.Host.cap_cost is dynamic.Host.cap_cost
+
+
+def test_reviewed_recovery_boundary_fails_closed_on_new_handoff(monkeypatch):
+    from types import SimpleNamespace as NS
+    import pytest
+    from codexia_manual_agent.standalone_host import reviewed_host as module
+    from codexia_manual_agent.standalone_host.program_authority import Blocked
+    state=module.WorkState.ACTIVE
+    owner=NS(wid="work",store=object(),view=lambda: (NS(state=state), ()))
+    monkeypatch.setattr(module,"project_durable_work_yield",lambda *a,**k: NS(kind=NS(value="none")))
+    monkeypatch.setattr(module,"project_role_runs",lambda ev: [NS(state=module.RoleRunState.REQUESTED,request_id="r")])
+    monkeypatch.setattr(module,"project_capability_needs",lambda ev: [])
+    monkeypatch.setattr(module,"project_capability_handoffs",lambda ev: [])
+    monkeypatch.setattr(module,"project_cognition_handoffs",lambda ev: [])
+    assert module._ReviewedRecoveryBoundary.recover(owner) is False
+    monkeypatch.setattr(module,"project_cognition_handoffs",lambda ev: [NS(request_id="r")])
+    with pytest.raises(Blocked,match="REVIEWED_RECOVERY_FRONTIER_CHANGED"):
+        module._ReviewedRecoveryBoundary.recover(owner)

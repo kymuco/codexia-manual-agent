@@ -7,13 +7,16 @@ Concrete hosts own configuration, capability execution and evidence checks.
 import time
 from codexia_manual_agent.capability_core import CapabilityHostBridge,CapabilityNeedState,CapabilityOutcome,project_capability_handoffs,project_capability_needs
 from codexia_manual_agent.evidence_core import EvidenceAdmission,project_evidence_refs
-from codexia_manual_agent.role_core import RoleRunState,project_role_runs
+from codexia_manual_agent.role_core import RoleRunState,project_role_runs,project_cognition_handoffs
 from codexia_manual_agent.work_core import WorkState
 from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
 from codexia_manual_agent.standalone_host import composition as h
 from codexia_manual_agent.standalone_host.pinned_context import Context
 from codexia_manual_agent.standalone_host import program_authority as j
 from codexia_manual_agent.standalone_host.reviewed_projection import trace_of, evidence, plain, same
+from codexia_manual_agent.standalone_host.native_progression import NativeProgressionMixin, PinnedWorkBudgetMixin, pinned_lane
+from codexia_manual_agent.standalone_host.journaled_host import JournaledWorkHost
+from codexia_manual_agent.standalone_host.persistent_cognition import PORT_ID
 
 
 class ReviewedWorkMixin:
@@ -95,3 +98,24 @@ class ReviewedWorkMixin:
         if out['reason']=='yielded' and project_durable_work_yield(self.wid,store=self.store).kind.value=='attention':
             self.revoke() # v1 attention is an explicit continuation/authority boundary.
         return out
+
+
+class _ReviewedRecoveryBoundary(JournaledWorkHost):
+    """No injected-cognition or dynamic capability recovery fallback."""
+
+    def recover(self):
+        snap,ev=self.view();frontier=project_durable_work_yield(self.wid,store=self.store)
+        if snap.state is not WorkState.ACTIVE or frontier.kind.value!='none':return False
+        # The two preceding recovery layers have already handled their own
+        # handoffs. A newly observed pending handoff must not be replayed or
+        # silently skipped by an unrelated historical recovery route.
+        role_ids={r.request_id for r in project_role_runs(ev) if r.state is RoleRunState.REQUESTED}
+        need_ids={n.need.need_id for n in project_capability_needs(ev) if n.state is CapabilityNeedState.PENDING}
+        j.require(not any(h.request_id in role_ids for h in project_cognition_handoffs(ev)) and not any(h.need_id in need_ids for h in project_capability_handoffs(ev)),'REVIEWED_RECOVERY_FRONTIER_CHANGED')
+        return False
+
+
+class ReviewedWorkHost(ReviewedWorkMixin, NativeProgressionMixin, PinnedWorkBudgetMixin, _ReviewedRecoveryBoundary):
+    """Installed reviewed host composition; concrete adapters supply scope and effects."""
+    port_id=PORT_ID
+    native_lane=staticmethod(pinned_lane)

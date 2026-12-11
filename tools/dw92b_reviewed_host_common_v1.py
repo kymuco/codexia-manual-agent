@@ -1,11 +1,8 @@
-"""Historical compatibility composition for the installed reviewed host mechanics.
-
-Keep the native/dynamic fallback MRO until the concrete product adapters are
-separated from the historical dynamic host. All reviewed methods are installed.
-"""
-from codexia_manual_agent.standalone_host.reviewed_host import ReviewedWorkMixin
-from tools import dw92b_native_host_v1 as native
+"""Historical import path and transport adapter for the installed reviewed host."""
+from codexia_manual_agent.standalone_host.reviewed_host import ReviewedWorkHost as InstalledReviewedWorkHost, ReviewedWorkMixin
+from tools.dw92b_native_transport_compat_v1 import recover_saved_turn
 
 
-class ReviewedWorkHost(ReviewedWorkMixin, native.NativeHost):
-    """Compatibility composition; no independent reviewed implementation."""
+class ReviewedWorkHost(InstalledReviewedWorkHost):
+    """Supply only the existing saved-turn transport adapter."""
+    recover_saved_turn=recover_saved_turn
