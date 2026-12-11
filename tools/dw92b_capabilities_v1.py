@@ -24,12 +24,7 @@ def sha_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def relative_path(path):
-    require(type(path) is str and 0 < len(path) <= 240 and '\\' not in path and ':' not in path, 'PATH_SCOPE')
-    p = PurePosixPath(path)
-    require(not p.is_absolute() and p.as_posix() == path and bool(p.parts) and all(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', x) and not x.endswith('.') for x in p.parts), 'PATH_SCOPE')
-    require(all(x.lower().split('.')[0] not in {'con','prn','aux','nul',*[f'com{i}' for i in range(1,10)],*[f'lpt{i}' for i in range(1,10)]} for x in p.parts), 'PATH_DEVICE')
-    return p
+from codexia_manual_agent.standalone_host.repository_paths import relative_path
 
 
 @dataclass(frozen=True)

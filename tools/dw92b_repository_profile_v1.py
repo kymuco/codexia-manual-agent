@@ -5,17 +5,7 @@ from pathlib import Path
 from tools import dw92b_capabilities_v1 as cap, dw92b_dynamic_work_v1 as p
 from tools.dw89_program_v1 import require
 
-# Conservative initial allowlist: source and documentation only. No credentials,
-# hidden paths, dotenv, Git metadata, notebooks, or arbitrary configuration.
-SUFFIXES={'.py','.md','.rst','.txt','.js','.ts','.jsx','.tsx','.html','.css'}
-DENY={'auth','credential','credentials','secret','secrets','token','tokens','password','passwords','private','key','keys','env','config','settings','session','sessions','cookie','cookies'}
-
-
-def allowed_path(relative):
-    path=cap.relative_path(relative)
-    import re
-    require(path.suffix.lower() in SUFFIXES and all(not x.startswith('.') and not (set(re.split(r'[^a-z0-9]+',x.lower())) & DENY) for x in path.parts),'REPOSITORY_PATH_NOT_ALLOWED')
-    return path.as_posix()
+from codexia_manual_agent.standalone_host.repository_paths import SUFFIXES, DENY, allowed_path
 
 
 def pin(root,*,purpose,paths,kind='development',max_rounds=4):
