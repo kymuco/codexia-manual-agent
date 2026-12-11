@@ -20,15 +20,14 @@ from tools import dw92a_native_smoke_cli_v1 as native, dw92b_execution_cli_v1 as
 
 from tools import dw92d_adaptive_session_v1 as adaptive, dw92d_research_session_v1 as research
 
-from codexia_manual_agent.standalone_host import registry_storage as storage
+from codexia_manual_agent.standalone_host import registry_storage as storage, registry_observation as observation
+from codexia_manual_agent.standalone_host.reviewed_projection import plain
 from codexia_manual_agent.standalone_host.registry_storage import (
     SCHEMA, REGISTRY, safe_path, Closing, ReadStore, ReadJournal, identity, init, base, ids,
 )
 
-def load_session(root):
-    root=safe_path(root);s=rt.read_json(safe_path(root/'session.json'));wid=identity(s['work_id'])
-    j.require(s['session_sha256']==j.digest({k:v for k,v in s.items() if k!='session_sha256'}),'REGISTRY_SESSION_CHANGED')
-    store=ReadStore(root/'work.sqlite3');cfg=s['config'];kw=dict(budget=j.Budget(**cfg['budget']),created=cfg['created'],expires=cfg['expires'])
+def validate_session(s,store,kw):
+    wid=s['work_id'];cfg=s['config']
     if s['schema']==dev.SCHEMA:
         j.require(set(s)=={'schema','profile','work_id','scope','effect_mode','config','session_sha256'},'REGISTRY_SESSION_FIELDS')
         v=dev.p.Provider(dev.p.Profile.restore(s['profile']));expected=dev.host.config_for(store,v,wid,s['scope'],s['effect_mode'],**kw)
@@ -44,28 +43,17 @@ def load_session(root):
         v=native.provider(s['kind']);expected=native.n.config_for(store,v,wid,s['scope'],**kw)
         path=native.f.Host.ledger_path(store,wid);kind='native-smoke';module=native
     else:raise j.Blocked('REGISTRY_UNSUPPORTED_SESSION')
-    j.require(expected==cfg,'REGISTRY_SCOPE_CHANGED')
-    # Only project one actual Work per registered root. No path relocation.
-    with store._connect() as db:
-        j.require([r[0] for r in db.execute('SELECT work_id FROM g2_work_v1')]==[wid],'REGISTRY_STORE_WORK_COUNT')
-    return s,store,path,kind,module
+    return expected,path,kind,module
 
 
-def inspect(root,*,timeline=False):
-    s,store,path,kind,module=load_session(root);wid=s['work_id'];front=project_durable_work_yield(wid,store=store);snap=front.snapshot;events=store.events(wid)
-    j.require(len(events)==snap.revision and (events[-1].event_digest if events else None)==snap.last_event_digest,'REGISTRY_CONCURRENT_OBSERVATION')
-    roles=project_role_runs(events);caps=project_capability_needs(events);rh={x.role_run_id for x in project_cognition_handoffs(events)};ch={x.need_id for x in project_capability_handoffs(events)}
-    pending_roles=[r.run.role_run_id for r in roles if r.run.role_run_id in rh and r.state in (RoleRunState.REQUESTED,RoleRunState.OUTCOME_UNKNOWN)]
-    pending_caps=[n.need.need_id for n in caps if n.need.need_id in ch and n.state in (CapabilityNeedState.PENDING,CapabilityNeedState.OUTCOME_UNKNOWN)]
-    out=dict(work_id=wid,session_sha256=s['session_sha256'],kind=kind,state=snap.state.value,revision=snap.revision,head_digest=snap.last_event_digest,yield_kind=front.kind.value,completion_id=front.completion.completion_id if front.completion else None,attention_id=front.attention.attention_id if front.attention else None,role_handoffs_unresolved=pending_roles,capability_handoffs_unresolved=pending_caps,grant_admitted=False,revoked=None,expired=time.time()>=s['config']['expires'],budget=s['config']['budget'],usage=None,pending_intents=[],pending_post_intents=[],publication=None,ci=None)
-    out.update(roles=len(roles),capabilities=len(caps),objective_sha256=dev.old.sha(snap.work.objective))
+def project_results(out,s,kind,caps):
     if kind in ('reviewed-draft','adaptive-development'):
         policy=dev.p if kind=='reviewed-draft' else adaptive.p
         if kind=='adaptive-development':out.update(publications=[],ci_runs=[])
         out['repository']=s['profile']['basis']['profile']['repository']
         for n in caps:
             if n.state is CapabilityNeedState.SUCCEEDED:
-                obs=dev.old.plain(n.outcome.observation)
+                obs=plain(n.outcome.observation)
                 if n.need.binding==policy.PUBLISH:
                     out['publication']={k:obs[k] for k in ('pr','head','draft','merged','writes')}
                     if kind=='adaptive-development':out['publications'].append(out['publication'])
@@ -76,25 +64,16 @@ def inspect(root,*,timeline=False):
         out.update(repository=research.pinned.REPO,research_runs=[])
         for n in caps:
             if n.state is CapabilityNeedState.SUCCEEDED and n.need.binding==research.p.RUN:
-                obs=dev.old.plain(n.outcome.observation)
+                obs=plain(n.outcome.observation)
                 out['research_runs'].append({**{k:obs[k] for k in ('assessment','protocol_sha256','result_sha256','model_steps','scientific_validity_verified')},'run_id':obs['identity']['run_id'],'artifact_sha256':obs['artifact']['sha256']})
-    if path.exists() or path.is_symlink():
-        ledger=ReadJournal(path,s['config']);rows=ledger.events();keys=lambda kind:{x['data']['key'] for x in rows if x['kind']==kind};cps=keys('checkpoint')
-        out.update(grant_admitted=True,revoked=rows[-1]['kind']=='stop',usage=ledger._usage(rows),pending_intents=sorted(keys('intent')-keys('receipt')),pending_post_intents=sorted(k for k in cps if ('/write/' in k or (kind=='reviewed-research' and '/dispatch/' in k)) and k.endswith('/intent') and k.removesuffix('/intent')+'/receipt' not in cps))
-    # No readiness assertion from a partial observation. Unresolved handoffs may
-    # have receipts, or may be genuinely unknown: the native host reconciles.
-    if out['pending_intents'] or out['pending_post_intents'] or pending_roles or pending_caps:phase='recovery_required'
-    elif front.kind.value=='completion':phase='completed'
-    elif front.kind.value=='attention':phase='attention'
-    elif snap.state.value!='active':phase='terminal'
-    elif out['revoked'] or out['expired']:phase='authority_inactive'
-    elif not out['grant_admitted']:phase='approval_required'
-    else:phase='active_observed'
-    out['observed_phase']=phase
-    j.require(store.snapshot(wid)==snap,'REGISTRY_CONCURRENT_OBSERVATION')
-    if timeline:out['timeline']=[dict(sequence=x.sequence,kind=x.kind,event_id=x.event_id,event_digest=x.event_digest,created_at=x.created_at) for x in events]
-    return out
 
+
+def load_session(root):
+    return observation.load_session(root,validate_session=validate_session)
+
+
+def inspect(root,*,timeline=False):
+    return observation.inspect(root,load_session=load_session,project_results=project_results,timeline=timeline)
 
 def entry(registry,wid):
     return storage.entry(registry,wid,load_session=load_session)
