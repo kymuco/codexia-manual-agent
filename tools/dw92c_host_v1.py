@@ -73,7 +73,7 @@ def sweep(registry,*,steps=8):return _service().sweep(registry,steps=steps)
 
 
 def serve(registry,*,sweeps=120,poll_seconds=5,steps=8,emit=print,sleep=time.sleep):
-    return _service().serve(registry,sweeps=sweeps,poll_seconds=poll_seconds,steps=steps,emit=emit)
+    return _service().serve(registry,sweeps=sweeps,poll_seconds=poll_seconds,steps=steps,emit=emit,sleep=sleep)
 
 
 def main(argv=None):
