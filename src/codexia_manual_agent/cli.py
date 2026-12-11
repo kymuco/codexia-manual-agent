@@ -368,6 +368,8 @@ def _build_parser() -> argparse.ArgumentParser:
     work_answer.add_argument("--source-id")
     add_work_store_arguments(work_answer)
 
+    from codexia_manual_agent.standalone_host.product_cli import add_parser as add_runtime_parser
+    add_runtime_parser(subparsers)
     return parser
 
 
@@ -729,6 +731,9 @@ def _work_command(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.command == "runtime":
+        from codexia_manual_agent.standalone_host.product_cli import run as run_runtime
+        return run_runtime(args)
 
     try:
         if args.command == "run":

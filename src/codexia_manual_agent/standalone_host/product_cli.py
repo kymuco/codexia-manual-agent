@@ -1,0 +1,104 @@
+"""Public CLI for the installed delegated Work runtime."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from codexia_manual_agent.standalone_host import (
+    product_admission as a, product_registry as r, program_authority as j, local_storage as rt,
+)
+from codexia_manual_agent.standalone_host.product_service import ProductService, launch
+
+
+def add_parser(subparsers):
+    parser=subparsers.add_parser('runtime',help='Operate the installed delegated Work runtime.')
+    sub=parser.add_subparsers(dest='runtime_action',required=True)
+    sub.add_parser('catalog',help='List admitted product Packs and bounds.')
+    def command(name,*,work=False,session=False,intent=False):
+        p=sub.add_parser(name);p.add_argument('--registry',type=Path,required=True)
+        if work:p.add_argument('--work',required=True)
+        if session:p.add_argument('--session-sha256',required=True)
+        if intent:
+            p.add_argument('--intent-sha256',required=True)
+            p.add_argument('--previous-owner-stopped',action='store_true')
+        return p
+    p=command('init');p.add_argument('--pilots',type=Path,required=True)
+    p=command('plan');p.add_argument('--request',type=Path,required=True);p.add_argument('--plan',type=Path,required=True)
+    p=command('submit');p.add_argument('--plan',type=Path,required=True);p.add_argument('--plan-sha256',required=True)
+    p=command('register',session=True);p.add_argument('--root',type=Path,required=True)
+    command('list');command('status',work=True);command('timeline',work=True)
+    command('host-status');command('arm',work=True,session=True);command('revoke',work=True,session=True)
+    command('reconcile',work=True,intent=True);command('observe',work=True,intent=True)
+    for name in ('tick','sweep','serve'):
+        p=command(name,work=name=='tick');p.add_argument('--steps',type=int,default=8)
+        if name=='serve':
+            p.add_argument('--sweeps',type=int,default=120);p.add_argument('--poll-seconds',type=int,default=5)
+    return parser
+
+
+def emit(value):
+    print(json.dumps(value,ensure_ascii=False),flush=True)
+
+
+def confirm(challenge):
+    print('Type '+challenge+': ',end='',file=sys.stderr,flush=True)
+    j.require(input().strip()==challenge,challenge.split()[0]+'_DECLINED')
+
+
+def dispatch(x,service):
+    action=x.runtime_action
+    if action=='catalog':return a.catalog()
+    if action=='init':return dict(registry=str(r.init(x.registry,x.pilots)))
+    if action=='plan':
+        j.require(not x.plan.exists() and not x.plan.is_symlink(),'ADMISSION_PLAN_OPTIONS')
+        request=rt.read_json(x.request)
+        plan=a.make_plan(x.registry,request,**a.adapters(request,launch=service.launch))
+        rt.write_new(x.plan,plan)
+        return dict(plan=str(x.plan.absolute()),plan_sha256=plan['plan_sha256'],
+                    expires=plan['expires'],execution_authorized=False,model_sends=0,github_writes=0)
+    if action=='submit':
+        plan=rt.read_json(x.plan)
+        j.require(x.plan_sha256==plan.get('plan_sha256')==j.digest({k:v for k,v in plan.items() if k!='plan_sha256'}),'ADMISSION_EXACT_PLAN_REQUIRED')
+        return a.submit(x.registry,plan,x.plan_sha256,**a.adapters(plan['request'],launch=service.launch))
+    if action=='register':return r.register(x.registry,x.root,x.session_sha256)
+    if action=='list':
+        out=[]
+        for wid in r.ids(x.registry):
+            try:out.append(r.status(x.registry,wid))
+            except Exception:out.append(dict(work_id=wid,observed_phase='inspection_blocked'))
+        return out
+    if action in ('status','timeline'):return r.status(x.registry,x.work,timeline=action=='timeline')
+    if action=='host-status':return service.host.inspect(x.registry)
+    if action=='arm':
+        rec,s=service.native_session(x.registry,x.work)
+        j.require(x.session_sha256==rec['session_sha256'],'HOST_EXACT_FRESH_APPROVAL')
+        print(json.dumps(s,ensure_ascii=False,indent=2),file=sys.stderr,flush=True)
+        print('WARNING: review the exact scope and budget. Candidate code may run in CI; isolated public repository and draft only. Research uses the pinned bounded remote deployment.',file=sys.stderr,flush=True)
+        confirm('START '+x.session_sha256)
+        return service.arm(x.registry,x.work,x.session_sha256)
+    if action=='revoke':
+        rec,_=service.native_session(x.registry,x.work)
+        j.require(x.session_sha256==rec['session_sha256'],'REGISTRY_EXACT_SESSION_REQUIRED')
+        confirm('REVOKE '+x.session_sha256)
+        return service.revoke(x.registry,x.work,x.session_sha256)
+    if action=='observe':return service.observe(x.registry,x.work,x.intent_sha256,previous_owner_stopped=x.previous_owner_stopped)
+    if action=='reconcile':return service.host.reconcile(x.registry,x.work,x.intent_sha256,previous_owner_stopped=x.previous_owner_stopped)
+    if action=='tick':return service.host.tick(x.registry,x.work,steps=x.steps)
+    if action=='sweep':return service.host.sweep(x.registry,steps=x.steps)
+    j.require(action=='serve','PRODUCT_CLI_ACTION')
+    service.host.serve(x.registry,sweeps=x.sweeps,poll_seconds=x.poll_seconds,steps=x.steps,emit=emit)
+    return None
+
+
+def run(args):
+    try:
+        out=dispatch(args,ProductService(launch=launch))
+        if out is not None:emit(out)
+        return 0
+    except (j.Blocked,rt.DriverStop) as exc:
+        print('codexia runtime: '+str(exc),file=sys.stderr)
+        return 1
+    except Exception as exc:
+        # Do not expose provider diagnostics or credential data.
+        print('codexia runtime: '+type(exc).__name__,file=sys.stderr)
+        return 1

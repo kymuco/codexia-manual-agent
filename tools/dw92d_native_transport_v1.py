@@ -61,29 +61,15 @@ def observe_remote(registry,wid,approval,*,previous_owner_stopped=False):
 
 
 def main(argv=None):
+    from codexia_manual_agent.standalone_host import cwa_child
     parser=argparse.ArgumentParser(description=__doc__);sub=parser.add_subparsers(dest='action',required=True)
-    for action in ('send','_observe'):
-        p=sub.add_parser(action);p.add_argument('--root',type=Path,required=True);p.add_argument('--request',required=True)
-    p=sub.add_parser('latest');p.add_argument('--auth-file',required=True);p.add_argument('--chat',required=True)
+    cwa_child.add_child_parsers(sub)
     p=sub.add_parser('observe');p.add_argument('--registry',type=Path,required=True);p.add_argument('--work',required=True);p.add_argument('--intent-sha256',required=True);p.add_argument('--previous-owner-stopped',action='store_true')
     a=parser.parse_args(argv)
     if a.action=='observe':
         print(j.canonical(observe_remote(a.registry,a.work,a.intent_sha256,previous_owner_stopped=a.previous_owner_stopped)));return
-    if a.action=='latest':
-        from chatgpt_web_adapter.response_integrity import canonical_turn_text
-        value=settings(a.auth_file);client=client_for(value);anchor,text=latest_from_payload(client._get_conversation_payload(a.chat),a.chat,canonical_turn_text)
-        print(j.canonical(dict(anchor=anchor,text=text)),flush=True);return
-    s,store,pending,grant,ledger,intent=request_binding(a.root,a.request,active=a.action=='send')
-    path=record_path(store,a.request);j.require(read_sealed(path/'intent.json')==intent,'UNIFIED_INTENT_CHANGED')
-    client=client_for(s['scope']['transport'],timeout=120 if a.action=='send' else 30)
-    from chatgpt_web_adapter.direct_stream_reconciliation import confirmed_answer
-    if a.action=='_observe':
-        j.require(ledger.read_outcome(pending) is None,'UNIFIED_USE_LOCAL_RECONCILE')
-        observe(client,grant,render_prompt(pending.request),path,intent,confirm=confirmed_answer);return
-    def guard():
-        _,_,current,exact,_,bound=request_binding(a.root,a.request,active=True)
-        j.require(current==pending and exact==grant and bound==intent,'UNIFIED_FRONTIER_CHANGED')
-    perform(client,grant,render_prompt(pending.request),path,intent,guard=guard,confirm=confirmed_answer)
+    result=cwa_child.execute(a,bind=request_binding,client_for=client_for)
+    if result is not None:print(j.canonical(result),flush=True)
 
 
 if __name__=='__main__':main()
