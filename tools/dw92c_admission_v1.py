@@ -24,91 +24,28 @@ from codexia_manual_agent.standalone_host.admission import Admission, PLAN, TTL
 FIELDS={'schema','pack','purpose','repository','paths','edit_paths','execution','max_rounds','chats','transport'}
 
 
+from codexia_manual_agent.standalone_host import product_admission as product
+from codexia_manual_agent.standalone_host.product_admission import pin, create_session
+
+
 def normalize(request):
-    if type(request) is dict and request.get('schema')==research.REQUEST:
-        j.require(set(request)=={'schema','pack','purpose','predecessor_sha256','max_rounds','chats','transport'} and request['pack']=='reviewed-research','RESEARCH_REQUEST_FIELDS')
-        prep.text(request['purpose'],1600);j.require(j.hex64(request['predecessor_sha256']) and type(request['max_rounds']) is int and 1<=request['max_rounds']<=2,'RESEARCH_REQUEST_SCOPE')
-        chats=request['chats'];j.require(type(chats) is dict and set(chats)==set(research.MARKERS),'ADMISSION_CHAT_FIELDS')
-        chats={k:live.chat_id(v) for k,v in chats.items()};j.require(len(set(chats.values()))==2,'ADMISSION_CHAT_COLLISION')
-        t=request['transport'];j.require(type(t) is dict and set(t)=={'auth_file'} and type(t['auth_file']) is str and Path(t['auth_file']).is_absolute(),'RESEARCH_NATIVE_ONLY')
-        return dict(request,chats=chats,transport={'auth_file':str(reg.safe_path(t['auth_file']))})
-    j.require(type(request) is dict and request.get('schema')==REQUEST and request.get('pack') in ('reviewed-draft','adaptive-development'),'ADMISSION_REQUEST_FIELDS')
-    is_adaptive=request['pack']=='adaptive-development'
-    j.require(set(request)==(FIELDS|{'repair_steps'} if is_adaptive else FIELDS),'ADMISSION_REQUEST_FIELDS')
-    prep.text(request['purpose'],1600)
-    name=request['repository'];j.require(type(name) is str and re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+',name) and '..' not in name,'ADMISSION_REPO')
-    paths=request['paths'];edits=request['edit_paths']
-    j.require(type(paths) is list and 1<=len(paths)<=12 and all(type(x) is str and prep.repo.allowed_path(x)==x for x in paths) and len({x.casefold() for x in paths})==len(paths),'ADMISSION_PATHS')
-    j.require(type(edits) is list and len(edits)==1 and type(edits[0]) is str and edits[0] in paths,'ADMISSION_ONE_EDIT_PATH')
-    # Keep independently selected tests and workflow outside editable scope.
-    j.require(edits[0].endswith('.py') and not any(x.startswith('.') for x in edits[0].split('/')),'ADMISSION_EDIT_PYTHON_ONLY')
-    execution=ex.Profile.restore(request['execution'])
-    if is_adaptive:
-        steps=request['repair_steps'];allowed={(name,step) for name,items in execution.jobs for step in items}
-        j.require(type(steps) is list and 1<=len(steps)<=10 and all(type(x) is list and len(x)==2 and all(type(y) is str for y in x) and tuple(x) in allowed for x in steps) and len({tuple(x) for x in steps})==len(steps),'ADMISSION_REPAIR_STEPS')
-    j.require(type(request['max_rounds']) is int and 1<=request['max_rounds']<=2,'ADMISSION_ROUNDS')
-    chats=request['chats'];j.require(type(chats) is dict and set(chats)==set(dev.MARKERS),'ADMISSION_CHAT_FIELDS')
-    chats={k:live.chat_id(v) for k,v in chats.items()};j.require(len(set(chats.values()))==2,'ADMISSION_CHAT_COLLISION')
-    t=request['transport'];j.require(type(t) is dict and set(t) in ({'supervisor_file','auth_file'},{'auth_file'}) and all(type(v) is str and Path(v).is_absolute() for v in t.values()),'ADMISSION_TRANSPORT')
-    j.require(not is_adaptive or set(t)=={'auth_file'},'ADAPTIVE_NATIVE_ONLY')
-    return dict(request,chats=chats,transport={k:str(reg.safe_path(v)) for k,v in t.items()})
+    return product.normalize(request,allow_supervisor=True,parse_chat=live.chat_id)
 
 
-def catalog():
-    return {'admission':[{'pack':'reviewed-draft','version':'1.0.0','mode':'github-live','cognition_modes':['supervisor-live','cwa-unified-live'],'max_publications':1,'max_rounds':2,'editable_files':1,'effects_require_separate_start':True},{'pack':'adaptive-development','version':'2.0.0','mode':'github-live','cognition_modes':['cwa-unified-live'],'max_publications':2,'max_rounds':2,'editable_files':1,'effects_require_separate_start':True,'repair_steps_required':True},{'pack':'reviewed-research','version':'1.0.0','mode':'github-live','cognition_modes':['cwa-unified-live'],'repository':research.pinned.REPO,'max_rounds':2,'max_experiments':2,'max_model_steps':98304,'publication':False,'effects_require_separate_start':True}], 'existing_sessions_only':['native-smoke'], 'not_admitted':[]}
+def catalog():return product.catalog(include_legacy=True)
 
 
-def pin(request,api):
-    """No POST even if the underlying API supports it. All paths are derived from validated data."""
-    if request['pack']=='reviewed-research':
-        full=research.pinned.verified(api)
-        return research.p.Profile.create(request['purpose'],request['predecessor_sha256'],research.ports.deployment_identity(full),request['max_rounds']),full
-    prefix='repos/'+request['repository'];execution=ex.Profile.restore(request['execution'])
-    def get(suffix):return api('GET',prefix+suffix,None)
-    repo=get('');j.require(type(repo) is dict and repo.get('full_name')==request['repository'] and type(repo.get('id')) is int and repo['id']>0 and repo.get('private') is False and repo.get('archived') is False and repo.get('default_branch')=='main','ADMISSION_PUBLIC_MAIN_REQUIRED')
-    w=get('/actions/workflows/'+str(execution.workflow_id));path=w.get('path')
-    j.require(w.get('id')==execution.workflow_id and w.get('state')=='active' and type(path) is str and re.fullmatch(r'\.github/workflows/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml',path),'ADMISSION_WORKFLOW')
-    refs=get('/git/matching-refs/heads/main');j.require(type(refs) is list and len(refs)<=100,'ADMISSION_REFS')
-    main=[x for x in refs if x.get('ref')=='refs/heads/main'];j.require(len(main)==1,'ADMISSION_MAIN')
-    obj=main[0]['object'];head=obj.get('sha');j.require(obj.get('type')=='commit' and prep.hex40(head),'ADMISSION_HEAD')
-    c=get('/git/commits/'+head);tree=c['tree']['sha'];j.require(c.get('sha')==head and prep.hex40(tree),'ADMISSION_COMMIT')
-    t=get('/git/trees/'+tree+'?recursive=1');j.require(t.get('sha')==tree and t.get('truncated') is False and type(t.get('tree')) is list and len(t['tree'])<=10000,'ADMISSION_TREE')
-    rows={}
-    for x in t['tree']:
-        k=x.get('path');j.require(type(k) is str and k not in rows and prep.hex40(x.get('sha')),'ADMISSION_TREE_ROW');rows[k]=x
-    def blob(k):
-        x=rows.get(k,{});j.require(x.get('mode')=='100644' and x.get('type')=='blob' and prep.hex40(x.get('sha')),'ADMISSION_FILE_MISSING_OR_UNSAFE:'+k);return x['sha']
-    git=prep.GitProfile(request['repository'],repo['id'],head,tree,tuple((k,blob(k)) for k in request['paths']),tuple(request['edit_paths']),path,blob(path))
-    # Same profile and verification used by the accepted live development CLI.
-    profile=dev.read_profile(dict(purpose=request['purpose'],git=git.manifest,execution=execution.manifest,max_rounds=request['max_rounds']),lambda method,endpoint,body: get(endpoint[len(prefix):]) if method=='GET' and body is None and endpoint.startswith(prefix) else j.require(False,'ADMISSION_GET_ONLY'))
-    b=get('/git/blobs/'+git.workflow_blob)
-    j.require(b.get('sha')==git.workflow_blob and b.get('encoding')=='base64' and type(b.get('size')) is int and 0<b['size']<=prep.MAX_FILE and type(b.get('content')) is str and len(b['content'])<=prep.MAX_FILE*2,'ADMISSION_WORKFLOW_BLOB')
-    try:raw=base64.b64decode(''.join(b['content'].split()),validate=True)
-    except (ValueError,TypeError):raise j.Blocked('ADMISSION_WORKFLOW_ENCODING') from None
-    j.require(len(raw)==b['size'],'ADMISSION_WORKFLOW_SIZE')
-    workflow=prep.file_record(path,raw,git.workflow_blob)
-    # Check again after reading the exact snapshot and workflow bytes.
-    ex.Port(git,execution,lambda method,endpoint,body:get(endpoint[len(prefix):]) if method=='GET' and body is None and endpoint.startswith(prefix) else j.require(False,'ADMISSION_GET_ONLY')).check_base(lambda:None)
-    if request['pack']=='adaptive-development':
-        profile=adaptive.p.Profile.create(request['purpose'],profile.basis,execution,repair_steps=tuple(tuple(x) for x in request['repair_steps']),max_rounds=request['max_rounds'])
-    return profile,workflow
-
-
-def scope_for(request,latest):
+def _settings_for(request):
     if 'supervisor_file' in request['transport']:
         settings=dict(request['transport'],supervisor_sha256=live.SUP);rt.check_live_settings(settings);mode='supervisor-live'
     else:
         from tools import dw92d_native_transport_v1 as unified
         settings=unified.settings(request['transport']['auth_file']);unified.check_settings(settings);mode=unified.MODE
-    anchors={}
-    for lane,cid in request['chats'].items():
-        a,text=latest(cid);j.require(type(text) is str and text.strip()==(research.MARKERS if request['pack']=='reviewed-research' else dev.MARKERS)[lane] and a.get('conversation_id')==cid and live.chat_id(a['parent_message_id'])==a['parent_message_id'] and a.get('response_sha256')==dev.old.sha(text),'ADMISSION_READY_ANCHOR:'+lane);anchors[lane]=dict(a)
-    scope=dict(mode=mode,anchors=anchors,transport=settings,reasoning_effort='high');dev.host.native.validate_scope(scope);return scope
+    return settings,mode
 
 
-def create_session(request,root,profile,scope,workflow,*,now):
-    if request['pack']=='reviewed-research':return research.create(root,profile,scope,workflow,now=now)
-    return (adaptive.create if request['pack']=='adaptive-development' else dev.create)(root,profile,scope,now=now)
+def scope_for(request,latest):
+    return product.scope_for(request,latest,settings_for=_settings_for,parse_chat=live.chat_id)
 
 
 def _admission():

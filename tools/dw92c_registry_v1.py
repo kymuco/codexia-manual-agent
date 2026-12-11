@@ -26,46 +26,19 @@ from codexia_manual_agent.standalone_host.registry_storage import (
     SCHEMA, REGISTRY, safe_path, Closing, ReadStore, ReadJournal, identity, init, base, ids,
 )
 
+from codexia_manual_agent.standalone_host import product_registry as product
+from codexia_manual_agent.standalone_host.product_registry import project_results
+
+
 def validate_session(s,store,kw):
-    wid=s['work_id'];cfg=s['config']
-    if s['schema']==dev.SCHEMA:
-        j.require(set(s)=={'schema','profile','work_id','scope','effect_mode','config','session_sha256'},'REGISTRY_SESSION_FIELDS')
-        v=dev.p.Provider(dev.p.Profile.restore(s['profile']));expected=dev.host.config_for(store,v,wid,s['scope'],s['effect_mode'],**kw)
-        path=dev.host.Host.ledger_path(store,wid);kind='reviewed-draft';module=dev
-    elif s['schema']==adaptive.SCHEMA:
-        v=adaptive.validate(s,store);expected=cfg
-        path=adaptive.host.Host.ledger_path(store,wid);kind='adaptive-development';module=adaptive
-    elif s['schema']==research.SCHEMA:
-        v=research.validate(s,store);expected=cfg
-        path=research.host.Host.ledger_path(store,wid);kind='reviewed-research';module=research
-    elif s['schema']==native.SCHEMA:
+    if s['schema']==native.SCHEMA:
+        wid=s['work_id']
         j.require(set(s)=={'schema','kind','work_id','scope','config','session_sha256'},'REGISTRY_SESSION_FIELDS')
         v=native.provider(s['kind']);expected=native.n.config_for(store,v,wid,s['scope'],**kw)
-        path=native.f.Host.ledger_path(store,wid);kind='native-smoke';module=native
-    else:raise j.Blocked('REGISTRY_UNSUPPORTED_SESSION')
-    return expected,path,kind,module
-
-
-def project_results(out,s,kind,caps):
-    if kind in ('reviewed-draft','adaptive-development'):
-        policy=dev.p if kind=='reviewed-draft' else adaptive.p
-        if kind=='adaptive-development':out.update(publications=[],ci_runs=[])
-        out['repository']=s['profile']['basis']['profile']['repository']
-        for n in caps:
-            if n.state is CapabilityNeedState.SUCCEEDED:
-                obs=plain(n.outcome.observation)
-                if n.need.binding==policy.PUBLISH:
-                    out['publication']={k:obs[k] for k in ('pr','head','draft','merged','writes')}
-                    if kind=='adaptive-development':out['publications'].append(out['publication'])
-                if n.need.binding==policy.CI:
-                    out['ci']={k:obs[k] for k in ('run_id','status','conclusion','attempt','head')}
-                    if kind=='adaptive-development':out['ci_runs'].append(out['ci'])
-    if kind=='reviewed-research':
-        out.update(repository=research.pinned.REPO,research_runs=[])
-        for n in caps:
-            if n.state is CapabilityNeedState.SUCCEEDED and n.need.binding==research.p.RUN:
-                obs=plain(n.outcome.observation)
-                out['research_runs'].append({**{k:obs[k] for k in ('assessment','protocol_sha256','result_sha256','model_steps','scientific_validity_verified')},'run_id':obs['identity']['run_id'],'artifact_sha256':obs['artifact']['sha256']})
+        return expected,native.f.Host.ledger_path(store,wid),'native-smoke',native
+    expected,path,kind,module=product.validate_session(s,store,kw)
+    # Keep the old CLI identity only for compatibility routing.
+    return expected,path,kind,{dev.SCHEMA:dev,adaptive.SCHEMA:adaptive,research.SCHEMA:research}[module.SCHEMA]
 
 
 def load_session(root):
