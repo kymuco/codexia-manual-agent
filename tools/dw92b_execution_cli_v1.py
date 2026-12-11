@@ -13,33 +13,7 @@ from codexia_manual_agent.capability_core import project_capability_needs,Capabi
 from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
 from tools import dw92b_execution_pack_v1 as p,dw92b_execution_ports_v1 as e,dw92b_execution_host_v1 as host,dw92b_preparation_ports_v1 as a,dw92a_iterative_work_v1 as old,dw89_program_v1 as j,dw84_host_composition_v1 as h,dw85_standalone_driver_v1 as rt,dw87d_live_smoke_cli_v1 as live,dw92a_native_smoke_cli_v1 as native
 
-SCHEMA='codexia.dw92b.reviewed-draft-session.v1'
-MARKERS={'worker':'CODEXIA_DW92B_DEVELOPMENT_WORKER_READY','controller':'CODEXIA_DW92B_DEVELOPMENT_CONTROLLER_READY'}
-
-
-def read_profile(spec,api):
-    j.require(type(spec) is dict and set(spec)=={'purpose','git','execution','max_rounds'},'EXEC_INPUT_FIELDS')
-    git=a.GitProfile.restore(spec['git']);ex=e.Profile.restore(spec['execution']);port=e.Port(git,ex,api)
-    port.check_base(lambda:None);basis=a.snapshot(git,lambda endpoint:api('GET',endpoint,None))
-    return p.Profile.create(spec['purpose'],basis,ex,spec['max_rounds'])
-
-
-def create(root,profile,scope,*,effect_mode='github-live',now=None):
-    root=Path(root).resolve();j.require(not root.exists(),'EXEC_SESSION_EXISTS');j.require(type(profile) is p.Profile,'EXEC_PROFILE_REQUIRED')
-    host.native.validate_scope(scope);j.require(effect_mode in ('github-live','fixture-api') and (effect_mode!='github-live' or scope['mode'] in ('supervisor-live','cwa-unified-live')),'EXEC_MODE')
-    now=int(time.time()) if now is None else now;root.mkdir(parents=True,exist_ok=False)
-    store=SqliteWorkStore(root/'work.sqlite3');v=p.Provider(profile)
-    wid=h.ComposedWorkHost(store=store,selector=v.selector,plugin_service=v).start(objective=profile.objective,source_id='dw92b-exec:'+root.name)['work']['work_id']
-    cfg=host.config_for(store,v,wid,scope,effect_mode,budget=j.Budget(12,4,4,profile.max_rounds,4),created=now,expires=now+7200)
-    body=dict(schema=SCHEMA,profile=profile.manifest,work_id=wid,scope=scope,effect_mode=effect_mode,config=cfg)
-    session=dict(body,session_sha256=j.digest(body));j.require(len(j.canonical(session).encode())<262144,'EXEC_SESSION_SIZE');rt.write_new(root/'session.json',session);return session
-
-
-def load(root):
-    root=Path(root).resolve();s=rt.read_json(root/'session.json');j.require(set(s)=={'schema','profile','work_id','scope','effect_mode','config','session_sha256'} and s['schema']==SCHEMA and s['session_sha256']==j.digest({k:v for k,v in s.items() if k!='session_sha256'}),'EXEC_SESSION_CHANGED')
-    path=root/'work.sqlite3';j.require(path.is_file() and not path.is_symlink(),'EXEC_STORE_MISSING');store=SqliteWorkStore(path);v=p.Provider(p.Profile.restore(s['profile']));cfg=s['config']
-    j.require(cfg==host.config_for(store,v,s['work_id'],s['scope'],s['effect_mode'],budget=j.Budget(**cfg['budget']),created=cfg['created'],expires=cfg['expires']),'EXEC_SESSION_SCOPE_CHANGED');return s,store,v
-
+from codexia_manual_agent.standalone_host.development_session import SCHEMA, MARKERS, read_profile, create, validate, load
 
 def status(root):
     s,store,v=load(root);wid=s['work_id'];ev=store.events(wid);snap=store.snapshot(wid);completion=project_work_completion(ev);path=host.Host.ledger_path(store,wid)
