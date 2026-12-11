@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 from tools import dw92c_admission_v1 as a, dw92c_host_v1 as h, dw92c_registry_v1 as r
 from tools import dw92d_native_transport_v1 as u, dw92d_research_session_v1 as research
-from tools import dw92d_research_deployment_v1 as pinned, dw92c_workspace_v1 as workspace, dw89_program_v1 as j
+from tools import dw92c_workspace_v1 as workspace, dw89_program_v1 as j
+from codexia_manual_agent.standalone_host import research_deployment as pinned
 from test_dw92c_admission import env
 from test_dw92d_native_transport import Client, fake_confirm
 from test_dw92d_execution_consolidation import finish
@@ -13,7 +14,7 @@ import test_dw92b_research as fixtures
 
 def deployment():
     pub=pinned.publication();pins=pinned.pins_for(pub)
-    return pinned.validate(dict(head=pinned.MERGE,workflow_id=pinned.AUDIT_ID,workflow_sha256=pub['plan']['files'][pinned.d.WORKFLOW]['sha256'],tree=pub['plan']['tree'],pins=pins,pr=76,audit_run=pinned.AUDIT_RUN,ci_run=pinned.CI_RUN,audit_archive=pinned.AUDIT_META,audit_sha256='b'*64))
+    return pinned.validate(dict(head=pinned.MERGE,workflow_id=pinned.AUDIT_ID,workflow_sha256=pub['plan']['files'][pinned.WORKFLOW]['sha256'],tree=pub['plan']['tree'],pins=pins,pr=76,audit_run=pinned.AUDIT_RUN,ci_run=pinned.CI_RUN,audit_archive=pinned.AUDIT_META,audit_sha256='b'*64))
 
 
 def setup(env,monkeypatch,mode='normal'):
@@ -22,6 +23,8 @@ def setup(env,monkeypatch,mode='normal'):
     responses={a.live.chat_id(cid):(dict(responses[a.live.chat_id(cid)][0],response_sha256=a.dev.old.sha(research.MARKERS[lane])),research.MARKERS[lane]) for lane,cid in request['chats'].items()}
     full=deployment();monkeypatch.setattr(fixtures,'SCOPE',research.ports.deployment_identity(full));remote=fixtures.Api(mode)
     monkeypatch.setattr(u,'check_settings',lambda value:u.validate_settings(value))
+    # Patch the actual installed dependency shared by Admission, RuntimeFactory
+    # and PinnedDw89Transport, not the historical CLI's re-exported names.
     original=pinned.api_for
     def factory(*,offline=False):
         api=original(offline=True)
