@@ -65,6 +65,10 @@ def trace_rows(plan,trace):
 
 def score(plan,trace):
     """Score a supplied trace; provenance requires a separate trusted adapter."""
+    return _score(plan,trace,c.policy_selection)
+
+
+def _score(plan,trace,select):
     rows=trace_rows(plan,trace)
     checks={};details=[];aggregates=[];g=plan['gates']
     def aggregate(name,records,limit,seed_gate=False):
@@ -74,7 +78,7 @@ def score(plan,trace):
     for i,sched in enumerate(plan['schedules']):
         grouped={};recovery={}
         for seed in plan['seeds']:
-            data=rows[i,seed];selected=c.policy_selection(data,dict(candidate='joint',thresholds=THRESHOLDS));segments=[]
+            data=rows[i,seed];selected=select(data,dict(candidate='joint',thresholds=THRESHOLDS));segments=[]
             for j,seg in enumerate(sched):
                 b,e,m=seg['start'],seg['end'],seg['mode'];ss=seg['steady_start'];prev=sched[j-1]['mode'] if j else None
                 require(ss<e,'SHORT_STEADY_DENOMINATOR')

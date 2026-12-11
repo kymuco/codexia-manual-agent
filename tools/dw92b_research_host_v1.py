@@ -37,7 +37,7 @@ class Host(ReviewedWorkHost):
     def __init__(self,store,provider,wid,journal,*,scope,transport,latest,api,root,sleep=time.sleep,after_receipt=None,after_native_receipt=None):
         j.require(type(store) is SqliteWorkStore and type(provider) is p.Provider,'RESEARCH_HOST_REQUIRED')
         self.live_deployment=journal.config['registry'][0].get('live_deployment')
-        j.require((scope['mode']=='fixture-transport' and self.live_deployment is None and not isinstance(api,ports.Dw89Transport)) or (scope['mode']=='cwa-unified-live' and type(api) is ports.PinnedDw89Transport and api.full_deployment==self.live_deployment),'RESEARCH_API_MODE')
+        j.require((scope['mode']=='fixture-transport' and self.live_deployment is None and not isinstance(api,ports.ResearchTransport)) or (scope['mode']=='cwa-unified-live' and type(api) is ports.PinnedDw89Transport and api.full_deployment==self.live_deployment),'RESEARCH_API_MODE')
         self.store,self.provider,self.wid,self.journal=store,provider,wid,journal
         self.scope=json.loads(j.canonical(scope));self.transport=transport;self.latest=latest;self.root=Path(root).resolve(strict=True)
         self.external=ports.Port(provider.profile.deployment,api,self.root,created=journal.config['created'],expires=journal.config['expires'],sleep=sleep)
