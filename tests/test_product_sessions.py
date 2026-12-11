@@ -1,5 +1,6 @@
 """Installed session creation and exact reconstruction without effect authority."""
 import copy
+from dataclasses import replace
 import subprocess
 import sys
 
@@ -24,8 +25,15 @@ def profile_for(module):
         profile=module.p.Profile.create("Assess bounded synthetic trace.","d"*64,module.ports.deployment_identity(full))
         return profile,dict(deployment=full)
     api=Api()
-    kwargs={"repair_steps":(("test (3.11)","Tests"),)} if module is adaptive else {}
-    return module.p.Profile.create("Correct square and verify CI.",api.basis,xp(),**kwargs),{}
+    basis=api.basis
+    kwargs={}
+    if module is adaptive:
+        # The general patch fixture permits two edits. Session admission allows
+        # one editable source file; tests remain pinned read-only context.
+        api.read.profile=replace(api.git,edit_paths=("src/math.py",))
+        basis=dev.a.snapshot(api.read.profile,api.read)
+        kwargs={"repair_steps":(("test (3.11)","Tests"),)}
+    return module.p.Profile.create("Correct square and verify CI.",basis,xp(),**kwargs),{}
 
 
 @pytest.mark.parametrize("module,legacy",[
@@ -36,6 +44,10 @@ def test_installed_session_creation_and_reconstruction(tmp_path,module,legacy):
     assert legacy.load is module.load
     assert legacy.validate is module.validate
     profile,kwargs=profile_for(module)
+    if module is adaptive:
+        assert profile.git.edit_paths==("src/math.py",)
+        assert "tests/test_math.py" in dict(profile.git.files)
+        assert profile.repair_steps
     auth=tmp_path/"auth.json"
     auth.write_text("fixture-not-a-credential")
     scope=dict(mode=cwa_transport.MODE,
@@ -70,6 +82,33 @@ def test_installed_session_creation_and_reconstruction(tmp_path,module,legacy):
     with pytest.raises(j.Blocked,match="SESSION_CHANGED"):
         module.validate(bad,store)
     assert not module.host.Host.ledger_path(store,s["work_id"]).exists()
+
+
+@pytest.mark.parametrize("invalid",["multiple-edits","no-repair-steps"])
+def test_adaptive_session_rejects_invalid_scope_before_creation(tmp_path,invalid):
+    api=Api()
+    basis=api.basis
+    repairs=(("test (3.11)","Tests"),)
+    if invalid=="no-repair-steps":
+        api.read.profile=replace(api.git,edit_paths=("src/math.py",))
+        basis=dev.a.snapshot(api.read.profile,api.read)
+        repairs=()
+    profile=adaptive.p.Profile.create("Correct square and verify CI.",basis,xp(),repair_steps=repairs)
+    if invalid=="multiple-edits":
+        assert len(profile.git.edit_paths)==2 and profile.repair_steps
+    else:
+        assert len(profile.git.edit_paths)==1 and not profile.repair_steps
+    auth=tmp_path/"auth.json"
+    auth.write_text("fixture-not-a-credential")
+    scope=dict(mode=cwa_transport.MODE,
+               anchors={lane:dict(conversation_id=lane,parent_message_id=lane+"-ready",response_sha256="a"*64)
+                        for lane in ("worker","controller")},
+               transport=cwa_transport.settings(auth),reasoning_effort="high")
+    root=tmp_path/"session"
+    with pytest.raises(j.Blocked,match="ADAPTIVE_CREATE_SCOPE"):
+        adaptive.create(root,profile,scope,now=100)
+    assert not root.exists()
+    assert not api.writes
 
 
 def test_installed_sessions_import_without_tools():
