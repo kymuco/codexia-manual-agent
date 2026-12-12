@@ -204,10 +204,10 @@ def discover(repository,goal,auth_file,*,read):
     return profile_result(repository,goal,auth,repo,head,target,tests,ci,read)
 
 
-def profile_result(repository,goal,auth,repo,head,target,tests,ci,read,*,criteria=None,context_paths=()):
+def profile_result(repository,goal,auth,repo,head,target,tests,ci,read,*,criteria=None,context_paths=(),additional_edits=()):
     actor=read("user")["login"]
     profile=dict(schema=a.REQUEST,pack="adaptive-development",repository=repository,
-                 paths=[target,*tests,*context_paths],edit_paths=[target],max_rounds=2,quality_revision=True,
+                 paths=[target,*tests,*context_paths],edit_paths=[target,*additional_edits],max_rounds=2,quality_revision=True,
                  repair_steps=ci["repair_steps"],transport=dict(auth_file=auth["auth_file"]),
                  execution=dict(workflow_id=ci["workflow_id"],actor=actor,
                                 jobs=ci["jobs"],base_ref="main",polls=40,

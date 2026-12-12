@@ -2,7 +2,7 @@
 from pathlib import Path
 import time
 from codexia_manual_agent.work_core import SqliteWorkStore
-from codexia_manual_agent.standalone_host import program_authority as j, local_storage as rt, composition as h
+from codexia_manual_agent.standalone_host import program_authority as j, local_storage as rt, composition as h, generalized_development as gd
 from codexia_manual_agent.standalone_host import adaptive_development_pack as p, adaptive_development_host as host, adaptive_development_ports as e
 
 SCHEMA='codexia.dw92d.adaptive-development-session.v1'
@@ -13,13 +13,15 @@ def validate(s,store):
     j.require(type(s) is dict and set(s)==FIELDS and s['schema']==SCHEMA and s['session_sha256']==j.digest({k:v for k,v in s.items() if k!='session_sha256'}),'ADAPTIVE_SESSION_CHANGED')
     j.require(s['effect_mode']=='github-live' and s['scope']['mode']=='cwa-unified-live','ADAPTIVE_LIVE_ONLY')
     profile=p.Profile.restore(s['profile']);v=p.Provider(profile);cfg=s['config']
-    j.require(len(profile.git.edit_paths)==1 and profile.repair_steps,'ADAPTIVE_SESSION_SCOPE')
+    gd.validate_scope([x[0] for x in profile.git.files],profile.git.edit_paths,quality_revision=profile.quality_revision)
+    j.require(profile.repair_steps,'ADAPTIVE_SESSION_SCOPE')
     j.require(cfg==host.config_for(store,v,s['work_id'],s['scope'],s['effect_mode'],budget=j.Budget(**cfg['budget']),created=cfg['created'],expires=cfg['expires']),'ADAPTIVE_SESSION_CONFIG_CHANGED')
     return v
 
 
 def create(root,profile,scope,*,now=None):
-    root=Path(root).resolve();j.require(not root.exists() and type(profile) is p.Profile and len(profile.git.edit_paths)==1 and profile.repair_steps,'ADAPTIVE_CREATE_SCOPE')
+    root=Path(root).resolve();j.require(not root.exists() and type(profile) is p.Profile and profile.repair_steps,'ADAPTIVE_CREATE_SCOPE')
+    gd.validate_scope([x[0] for x in profile.git.files],profile.git.edit_paths,quality_revision=profile.quality_revision)
     host.native.validate_scope(scope);j.require(scope['mode']=='cwa-unified-live','ADAPTIVE_NATIVE_ONLY')
     now=int(time.time()) if now is None else now;root.mkdir(parents=True,exist_ok=False)
     store=SqliteWorkStore(root/'work.sqlite3');v=p.Provider(profile)

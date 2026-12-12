@@ -8,15 +8,16 @@ from codexia_manual_agent.standalone_host import (
     chat_provisioning as cp, cwa_transport as u, git_preparation as p,
     local_storage as rt, product_registry as r, program_authority as j,
     project_discovery as d, native_context_media as nm, project_cognition as pc,
-    repository_intelligence as ri,
+    repository_intelligence as ri, generalized_development as gd,
 )
 
 LEGACY_SCHEMA="codexia.semantic-discovery.v1"
 FILE_SCHEMA="codexia.semantic-discovery.v2"
 CONTINUITY_SCHEMA="codexia.semantic-discovery.v3"
 PROJECT_SCHEMA=pc.JOB_SCHEMA
-SCHEMA=ri.SCHEMA
-PROJECT_SCHEMAS=(PROJECT_SCHEMA,SCHEMA)
+SCHEMA=gd.SCHEMA
+EXPLORATION_SCHEMAS=(ri.SCHEMA,SCHEMA)
+PROJECT_SCHEMAS=(PROJECT_SCHEMA,*EXPLORATION_SCHEMAS)
 STAGES=("select","assess")
 MAX_CANDIDATES=256
 MAX_MATERIAL=56000
@@ -114,9 +115,10 @@ def _turn_context(material,schema):
         prompt+="\nContinue the investigation from the preceding selection turn. Treat the newly attached file as the exact current evidence; earlier observations are context, not a substitute for it."
     if schema in PROJECT_SCHEMAS and stage=="select":
         prompt+="\nThis is a new goal for the same project if prior context exists. Earlier research proposals are not evidence of completed or merged work. Reassess using the current pinned repository evidence."
-    if schema==SCHEMA and stage!="select":
+    if schema in EXPLORATION_SCHEMAS and stage!="select":
         prompt+="\n"+ri.READ_INSTRUCTION
         if stage.startswith("inspect-"):prompt+="\nContinue from your previous evidence request. Reconsider the original hypothesis using the newly supplied file."
+    if schema==SCHEMA and stage!="select":prompt+="\n"+gd.PROMOTION_INSTRUCTION
     return prompt,[(j.canonical(data).encode("utf-8"),"project-context.json")]
 
 
@@ -133,7 +135,7 @@ def _previous(path,job,material):
     if job["schema"] in PROJECT_SCHEMAS:
         claim=pc.pending(job)
         if material["stage"]=="select":return claim["previous"]
-    if job["schema"]==SCHEMA and material["stage"].startswith("inspect-"):
+    if job["schema"] in EXPLORATION_SCHEMAS and material["stage"].startswith("inspect-"):
         prior_path=r.safe_path(path.parent/ri.STAGES[ri.STAGES.index(material["stage"])-1])
         prior_job,prior_material,_,intent,_=_stage(prior_path)
         receipt=cp._read_turn_receipt(prior_path,intent,_accept)
@@ -163,7 +165,7 @@ def _stage(path):
     j.require(set(row)=={"schema","job","material","sha256"} and row["schema"]==job["schema"]
               and row["job"]==job["sha256"],"SEMANTIC_MATERIAL_CHANGED")
     m=row["material"];ident=job["identity"]
-    j.require(type(m) is dict and m["stage"] in (ri.STAGES if job["schema"]==SCHEMA else STAGES) and m["stage"]==path.name
+    j.require(type(m) is dict and m["stage"] in (ri.STAGES if job["schema"] in EXPLORATION_SCHEMAS else STAGES) and m["stage"]==path.name
               and m["repository"]==ident["repository"] and m["goal"]==ident["goal"]
               and p.hex40(m["head"]) and len(j.canonical(m).encode())<=MAX_MATERIAL,
               "SEMANTIC_MATERIAL_CHANGED")
@@ -218,7 +220,7 @@ def _turn(root,job,material,launch):
 
 def _save_stop(root,job,stage,receipt_sha256,reason,code):
     body=dict(job=job["sha256"],stage=stage,receipt_sha256=receipt_sha256,reason=reason)
-    if job["schema"]==SCHEMA:body["code"]=code
+    if job["schema"] in EXPLORATION_SCHEMAS:body["code"]=code
     stop=u.seal(body)
     file=root/"stop.json"
     if cp._exists(file):j.require(u.read_sealed(r.safe_path(file))==stop,"SEMANTIC_STOP_CHANGED")
@@ -245,9 +247,10 @@ def _selection(m,v):
     return offered[0]
 
 
-def _assessment(m,v):
-    j.require(set(v)=={"binding","decision","target","source_excerpt","test_path",
-                       "test_excerpt","task","reason","criterion"} and v["decision"]=="propose"
+def _assessment(m,v,*,multi=False):
+    fields={"binding","decision","target","source_excerpt","test_path","test_excerpt","task","reason","criterion"}
+    if multi and "additional_edits" in v:fields.add("additional_edits")
+    j.require(set(v)==fields and v["decision"]=="propose"
               and v["target"]==m["source"]["path"],"SEMANTIC_RESPONSE_FIELDS")
     for k,n in (("task",500),("reason",700),("criterion",600)):_text(v[k],n)
     for k in ("source_excerpt","test_excerpt"):p.text(v[k],2000)
@@ -317,11 +320,11 @@ def _discover_locked(root,job,project,repository,goal,settings,read,launch,progr
                     selection=v,source=source,tests=tests)
     progress("Continuing the investigation with selected source and independent tests..." if job["schema"] in (CONTINUITY_SCHEMA,*PROJECT_SCHEMAS)
              else "Reading selected source and independent tests...")
-    if job["schema"]==SCHEMA:
+    if job["schema"] in EXPLORATION_SCHEMAS:
         catalog,truncated=ri.catalog(rows,{selected["target"],*selected["tests"],"README.md"})
         assessment.update(catalog=catalog,catalog_truncated=truncated,additional=[],remaining_reads=ri.EXTRA_LIMIT)
     value,assessment_receipt=_turn(root,job,assessment,launch)
-    while job["schema"]==SCHEMA and value.get("decision")=="read":
+    while job["schema"] in EXPLORATION_SCHEMAS and value.get("decision")=="read":
         requested=ri.read_choice(assessment,value)
         if not assessment["remaining_reads"]:
             _research_stop(root,job,assessment,assessment_receipt,"SEMANTIC_RESEARCH_BUDGET",
@@ -336,21 +339,23 @@ def _discover_locked(root,job,project,repository,goal,settings,read,launch,progr
         progress("Investigating additional repository context: "+requested["path"])
         assessment=next_assessment
         value,assessment_receipt=_turn(root,job,assessment,launch)
-    finding=_assessment(assessment,value)
+    finding=_assessment(assessment,value,multi=job["schema"]==SCHEMA)
+    promoted=gd.promoted(assessment,finding) if job["schema"]==SCHEMA else []
     purpose=finding["task"]
     extra=[x["path"] for x in assessment.get("additional",[])]
     result=d.profile_result(repository,purpose,settings,repo,head,selected["target"],
                             selected["tests"],ci,read,
                             criteria=[finding["criterion"],"Preserve independent tests and CI.",
-                                      "Preserve behavior outside the requested change."],context_paths=extra)
+                                      "Preserve behavior outside the requested change."],context_paths=extra,additional_edits=promoted)
     result.update(goal=goal,purpose=purpose)
     result["evidence"]["semantic"]=dict(finding,selection_receipt=selection_receipt,
                                         assessment_receipt=assessment_receipt,
                                         candidate_count=len(candidates))
     if job["schema"]!=LEGACY_SCHEMA:result["evidence"]["semantic"]["context_transport"]="native-file-v1"
     if job["schema"] in (CONTINUITY_SCHEMA,*PROJECT_SCHEMAS):result["evidence"]["semantic"]["cognition_continuity"]="same-research-chat-v1"
-    if job["schema"]==SCHEMA:
+    if job["schema"] in EXPLORATION_SCHEMAS:
         result["evidence"]["semantic"].update(final_stage=assessment["stage"],additional_paths=extra)
+    if job["schema"]==SCHEMA:result["evidence"]["semantic"]["editable_paths"]=[selected["target"],*promoted]
     if claim is not None:result["evidence"]["semantic"]["project_context_reused"]=claim["previous"] is not None
     rt.write_new(root/"result.json",u.seal(dict(job=job["sha256"],result=result)))
     if project is not None:pc.settle(project,job,"result")

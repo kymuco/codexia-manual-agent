@@ -12,7 +12,7 @@ from codexia_manual_agent.standalone_host import (
     product_registry as reg, development_session as dev,
     adaptive_development_session as adaptive, research_session as research,
     development_ports as ex, git_preparation as prep, program_authority as j,
-    cwa_transport as unified,
+    cwa_transport as unified, generalized_development as gd,
 )
 from codexia_manual_agent.standalone_host.admission import Admission, PLAN, TTL
 
@@ -45,9 +45,8 @@ def normalize(request,*,allow_supervisor=False,parse_chat=chat_id):
     name=request['repository'];j.require(type(name) is str and re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+',name) and '..' not in name,'ADMISSION_REPO')
     paths=request['paths'];edits=request['edit_paths']
     j.require(type(paths) is list and 1<=len(paths)<=12 and all(type(x) is str and prep.repo.allowed_path(x)==x for x in paths) and len({x.casefold() for x in paths})==len(paths),'ADMISSION_PATHS')
-    j.require(type(edits) is list and len(edits)==1 and type(edits[0]) is str and edits[0] in paths,'ADMISSION_ONE_EDIT_PATH')
-    # Keep independently selected tests and workflow outside editable scope.
-    j.require(edits[0].endswith('.py') and not any(x.startswith('.') for x in edits[0].split('/')),'ADMISSION_EDIT_PYTHON_ONLY')
+    j.require(type(edits) is list,'ADMISSION_ONE_EDIT_PATH')
+    gd.validate_scope(paths,edits,quality_revision=is_adaptive and request.get('quality_revision') is True)
     execution=ex.Profile.restore(request['execution'])
     if is_adaptive:
         steps=request['repair_steps'];allowed={(name,step) for name,items in execution.jobs for step in items}
@@ -66,7 +65,7 @@ def catalog(*,include_legacy=False):
     if not include_legacy:
         result['admission'][0]['cognition_modes']=[unified.MODE]
         result['existing_sessions_only']=[]
-        result['admission'][1]['optional_contracts']={'quality_revision':{'version':'2.1.0','request_value':True}}
+        result['admission'][1]['optional_contracts']={'quality_revision':{'version':'2.1.0','request_value':True,'editable_files':gd.MAX_EDIT_FILES}}
     return result
 
 
