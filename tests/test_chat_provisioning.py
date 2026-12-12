@@ -20,6 +20,7 @@ class ChatFixture:
         self.mode="normal"
         self.reads=[]
         self.last=None
+        self.media=[]
 
     def response_text(self,prompt):
         return prompt.splitlines()[-1]
@@ -29,6 +30,11 @@ class ChatFixture:
         cid,uid,parent,mid=(str(uuid4()) for _ in range(4))
         ident=dict(conversation_id=None,user_message_id=uid,parent_message_id=parent,temporary=False)
         msg=dict(id=uid,author=dict(role="user"),content=dict(parts=[prompt]))
+        items=kw.get("media") or []
+        self.media.append(copy.deepcopy(items))
+        if items:
+            import mimetypes
+            msg["metadata"]=dict(attachments=[dict(id="file-"+str(uuid4()),name=name,size=len(data),mimeType=mimetypes.guess_type(name)[0]) for data,name in items])
         on_dispatch_identity(ident)
         on_event(dict(type="request_payload_prepared",payload=dict(parent_message_id=parent,messages=[msg])))
         self.sends.append((cid,prompt))

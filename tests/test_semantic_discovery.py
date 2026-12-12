@@ -21,8 +21,13 @@ class SemanticChat(ChatFixture):
         self.materials=[]
 
     def response_text(self,prompt):
-        if "\nDATA:\n" not in prompt:return super().response_text(prompt)
-        data=json.loads(prompt.split("\nDATA:\n",1)[1])
+        if self.media[-1]:
+            raw,name=self.media[-1][0]
+            assert name=="project-context.json"
+            data=json.loads(raw)
+        elif "\nDATA:\n" in prompt:
+            data=json.loads(prompt.split("\nDATA:\n",1)[1])
+        else:return super().response_text(prompt)
         self.materials.append(data)
         response=dict(binding=data["binding"])
         if data["stage"]=="select":
@@ -117,3 +122,35 @@ def test_saved_identity_recovers_without_new_selection(env,monkeypatch):
     result=run()
     assert result["profile"]["edit_paths"]==["src/math.py"]
     assert len(chat.sends)==2
+
+
+def test_new_discovery_uses_native_file_context(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    result=run()
+    assert len(chat.media)==2 and all(len(items)==1 for items in chat.media)
+    for (_,prompt),items,data in zip(chat.sends,chat.media,chat.materials):
+        raw,name=items[0]
+        assert type(raw) is bytes and name=="project-context.json"
+        assert json.loads(raw)==data
+        assert "project-context.json" in prompt and data["binding"] in prompt
+        assert "Use available" in prompt
+        assert "No tools or effects." not in prompt
+        assert "return x" not in prompt
+        assert "DO_NOT_EXPORT_AUTH_BYTES" not in raw.decode()
+    assert result["evidence"]["semantic"]["context_transport"]=="native-file-v1"
+    assert not api.writes
+    assert run()==result and len(chat.sends)==2
+
+
+def test_canonical_attachment_substitution_blocks_recovery(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    chat.mode="read-error"
+    with pytest.raises(TimeoutError):
+        run()
+    payload=chat.payloads[chat.last]
+    msg=payload["mapping"][payload["mapping"][payload["current_node"]]["parent"]]["message"]
+    msg["metadata"]["attachments"][0]["id"]="file-substituted"
+    chat.mode="normal"
+    with pytest.raises(j.Blocked,match="MEDIA_READBACK_CHANGED"):
+        run()
+    assert len(chat.sends)==1 and not api.writes and not r.ids(registry)
