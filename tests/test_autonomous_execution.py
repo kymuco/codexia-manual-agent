@@ -16,6 +16,14 @@ from test_dw92c_admission import env
 IMAGE="sha256:"+"a"*64
 
 
+@pytest.fixture(autouse=True)
+def complete_repository_fixture(env):
+    # The older publication fixture deliberately has an opaque sentinel blob
+    # for other.py. Snapshot materialization must have its actual bytes.
+    from test_semantic_discovery import add_dependency
+    add_dependency(env[3],"other.py",b"VALUE = 1\n")
+
+
 def test_container_arguments_no_host_mount_or_network():
     from codexia_manual_agent.standalone_host import autonomous_execution as e
     argv=e.command("docker",IMAGE,"codexia-test-"+"b"*24,"unittest","tests")

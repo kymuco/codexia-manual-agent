@@ -36,3 +36,10 @@ pulls official python:3.11-slim (mutable tag for the fixture only) and records
 its immutable local image ID. Product never pulls. No live Windows/CWA
 execution or target-project publication. Observe exact-head CI before
 acceptance. Full historical regression and independent review remain separate.
+
+First implementation CI 48986648503: 108 passed, three failed because
+the historical external API fixture exposes other.py as a sentinel f*40 blob
+without bytes. A full projected snapshot correctly requests that blob; the
+fixture raises StopIteration. Provide real bytes and matching blob identity
+only in the new execution test module. Do not relax production blob checks.
+The intermediate expanded CI may encounter the same fixture defect.
