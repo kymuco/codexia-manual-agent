@@ -15,7 +15,7 @@ from test_dw92c_admission import env
 from test_independent_verification import prepare
 
 
-def setup(env,monkeypatch):
+def setup(env,monkeypatch,runner_image=IMAGE):
     from codexia_manual_agent.standalone_host import autonomous_publication as pub
     registry,_,req,api,_=env
     _,raw,_,witness=prepare(env)
@@ -33,14 +33,15 @@ def setup(env,monkeypatch):
     approvals=[]
     def invoke(approve=None):
         return pub.delegate(registry,req["repository"],"Fix square.",
-                            req["transport"]["auth_file"],attempt="exact",runner_image=IMAGE,
+                            req["transport"]["auth_file"],attempt="exact",runner_image=runner_image,
                             launch=chat.launch,approve=approve or (lambda:approvals.append(True)),
                             progress=lambda _:None,sleep=lambda _:None)
     return invoke,chat,api,approvals
 
 
-def test_exact_candidate_published_without_second_developer(env,monkeypatch):
-    invoke,chat,api,approvals=setup(env,monkeypatch)
+@pytest.mark.parametrize("runner_image",[IMAGE,None])
+def test_exact_candidate_published_without_second_developer(env,monkeypatch,runner_image):
+    invoke,chat,api,approvals=setup(env,monkeypatch,runner_image)
     result=invoke()
     assert result["state"]=="draft_ci_passed"
     assert result["goal_completed"] is False and result["independent_review"] is False
@@ -59,8 +60,9 @@ def test_exact_candidate_published_without_second_developer(env,monkeypatch):
     assert invoke()==result and len(chat.sends)==4 and len(api.writes)==6 and len(approvals)==1
 
 
-def test_declined_approval_has_no_github_writes(env,monkeypatch):
-    invoke,chat,api,approvals=setup(env,monkeypatch)
+@pytest.mark.parametrize("runner_image",[IMAGE,None])
+def test_declined_approval_has_no_github_writes(env,monkeypatch,runner_image):
+    invoke,chat,api,approvals=setup(env,monkeypatch,runner_image)
     def decline():
         raise j.Blocked("START_DECLINED")
     with pytest.raises(j.Blocked,match="START_DECLINED"):invoke(decline)
@@ -69,8 +71,9 @@ def test_declined_approval_has_no_github_writes(env,monkeypatch):
     assert len(chat.sends)==4 and len(approvals)==1
 
 
-def test_unknown_blob_write_never_replayed(env,monkeypatch):
-    invoke,chat,api,approvals=setup(env,monkeypatch)
+@pytest.mark.parametrize("runner_image",[IMAGE,None])
+def test_unknown_blob_write_never_replayed(env,monkeypatch,runner_image):
+    invoke,chat,api,approvals=setup(env,monkeypatch,runner_image)
     api.mode="unknown"
     with pytest.raises(TimeoutError):invoke()
     assert len(api.writes)==1
@@ -79,15 +82,17 @@ def test_unknown_blob_write_never_replayed(env,monkeypatch):
     assert len(api.writes)==1 and len(approvals)==1 and len(chat.sends)==4
 
 
-def test_unexpected_tree_prevents_branch_and_pr(env,monkeypatch):
-    invoke,chat,api,approvals=setup(env,monkeypatch)
+@pytest.mark.parametrize("runner_image",[IMAGE,None])
+def test_unexpected_tree_prevents_branch_and_pr(env,monkeypatch,runner_image):
+    invoke,chat,api,approvals=setup(env,monkeypatch,runner_image)
     api.mode="tree-changed"
     with pytest.raises(j.Blocked,match="COMMIT_READBACK"):invoke()
     assert len(api.writes)==4 and not api.pr and len(api.refs)==1
 
 
-def test_ci_failure_is_not_goal_completion(env,monkeypatch):
-    invoke,chat,api,approvals=setup(env,monkeypatch)
+@pytest.mark.parametrize("runner_image",[IMAGE,None])
+def test_ci_failure_is_not_goal_completion(env,monkeypatch,runner_image):
+    invoke,chat,api,approvals=setup(env,monkeypatch,runner_image)
     api.mode="step-failed"
     result=invoke()
     assert result["state"]=="draft_ci_failed"
@@ -110,8 +115,9 @@ def test_public_delegate_routes_runner_to_exact_publication(env,monkeypatch,caps
     assert result["state"]=="draft_ci_passed" and len(chat.sends)==4 and len(api.writes)==6
 
 
-def test_pending_ci_resumes_without_approval_or_publication(env,monkeypatch):
-    invoke,chat,api,approvals=setup(env,monkeypatch)
+@pytest.mark.parametrize("runner_image",[IMAGE,None])
+def test_pending_ci_resumes_without_approval_or_publication(env,monkeypatch,runner_image):
+    invoke,chat,api,approvals=setup(env,monkeypatch,runner_image)
     api.mode="pending"
     first=invoke()
     assert first["state"]=="draft_ci_pending" and first["ci"]["run_id"]==33
@@ -122,8 +128,9 @@ def test_pending_ci_resumes_without_approval_or_publication(env,monkeypatch):
     assert len(api.writes)==6 and len(chat.sends)==4 and len(approvals)==1
 
 
-def test_base_change_at_approval_prevents_publication(env,monkeypatch):
-    invoke,chat,api,approvals=setup(env,monkeypatch)
+@pytest.mark.parametrize("runner_image",[IMAGE,None])
+def test_base_change_at_approval_prevents_publication(env,monkeypatch,runner_image):
+    invoke,chat,api,approvals=setup(env,monkeypatch,runner_image)
     def approve():
         approvals.append(True)
         api.refs["main"]="1"*40
@@ -151,3 +158,56 @@ def test_real_delegate_preserves_differential_observation(env,monkeypatch):
     assert len(api.writes)==6 and len(chat.sends)==5 and len(approvals)==1
     assert calls==["baseline","regression","witness_baseline","candidate"]
     assert invoke()==result and len(calls)==4
+
+
+def test_remote_cli_without_docker_and_reentry(env,monkeypatch,capsys):
+    from codexia_manual_agent import cli
+    from codexia_manual_agent.standalone_host import product_cli as c, autonomous_execution as e
+    registry,_,req,api,_=env
+    _,chat,_,_=setup(env,monkeypatch,None)
+    def forbidden(*args,**kwargs):
+        pytest.fail("Remote-only delegation must not require a local runner")
+    monkeypatch.setattr(e,"image_id",forbidden)
+    monkeypatch.setattr(e,"run_container",forbidden)
+    monkeypatch.setattr(c,"launch",chat.launch)
+    approvals=[]
+    def confirm():
+        approvals.append(True)
+        assert not api.writes
+        return "START"
+    monkeypatch.setattr("builtins.input",confirm)
+    argv=["runtime","delegate","--registry",str(registry),"--repository",req["repository"],
+          "--auth-file",req["transport"]["auth_file"],"--remote",
+          "--attempt","exact","Fix square."]
+    assert cli.main(argv)==0
+    out=capsys.readouterr()
+    result=json.loads(out.out)
+    assert result["state"]=="draft_ci_passed"
+    assert result["verification"] is None and not result["goal_completed"]
+    assert result["local_execution"]=="not_configured"
+    assert len(chat.sends)==4 and len(api.writes)==6 and len(approvals)==1
+    assert cli.main(argv)==0
+    assert json.loads(capsys.readouterr().out)==result
+    assert len(chat.sends)==4 and len(api.writes)==6 and len(approvals)==1
+    # Switching to the legacy route must not create a second activity.
+    legacy=[arg for arg in argv if arg!="--remote"]
+    assert cli.main(legacy)==1
+    assert "WORKSPACE_ROUTE_CHANGED" in capsys.readouterr().err
+    assert len(chat.sends)==4 and len(api.writes)==6 and len(approvals)==1
+    assert cli.main(argv)==0
+    assert json.loads(capsys.readouterr().out)==result
+
+
+def test_remote_cannot_replace_existing_legacy_activity(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import project_discovery as d
+    registry,_,req,api,_=env
+    invoke,chat,api,approvals=setup(env,monkeypatch,None)
+    registry=Path(registry).resolve()
+    identity=dict(schema=d.SCHEMA,registry=str(registry),repository=req["repository"],
+                  goal="Fix square.",auth_file=u.settings(req["transport"]["auth_file"])["auth_file"],
+                  attempt="exact")
+    legacy=registry.parent/("discoveries-"+j.sha(str(registry)))/j.digest(identity)
+    legacy.mkdir(parents=True)
+    with pytest.raises(j.Blocked,match="WORKSPACE_LEGACY_ACTIVITY_EXISTS"):
+        invoke()
+    assert not chat.sends and not api.writes and not approvals

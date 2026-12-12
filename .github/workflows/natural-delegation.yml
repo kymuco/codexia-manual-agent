@@ -1,7 +1,7 @@
 name: Natural Delegation UX-01
 on:
   push:
-    branches: ["feature/natural-delegation"]
+    branches: ["feature/natural-delegation", "feature/execution-independent-autonomy"]
 permissions:
   contents: read
 jobs:
