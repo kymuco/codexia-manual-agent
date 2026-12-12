@@ -108,3 +108,46 @@ def test_public_delegate_routes_runner_to_exact_publication(env,monkeypatch,caps
     assert cli.main(argv)==0
     result=json.loads(capsys.readouterr().out)
     assert result["state"]=="draft_ci_passed" and len(chat.sends)==4 and len(api.writes)==6
+
+
+def test_pending_ci_resumes_without_approval_or_publication(env,monkeypatch):
+    invoke,chat,api,approvals=setup(env,monkeypatch)
+    api.mode="pending"
+    first=invoke()
+    assert first["state"]=="draft_ci_pending" and first["ci"]["run_id"]==33
+    api.mode="normal"
+    result=invoke()
+    assert result["state"]=="draft_ci_passed"
+    assert result["publication"]==first["publication"]
+    assert len(api.writes)==6 and len(chat.sends)==4 and len(approvals)==1
+
+
+def test_base_change_at_approval_prevents_publication(env,monkeypatch):
+    invoke,chat,api,approvals=setup(env,monkeypatch)
+    def approve():
+        approvals.append(True)
+        api.refs["main"]="1"*40
+    with pytest.raises(j.Blocked,match="BASE_MOVED"):
+        invoke(approve)
+    assert not api.writes and len(chat.sends)==4
+
+
+def test_real_delegate_preserves_differential_observation(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import autonomous_execution as e
+    invoke,chat,api,approvals=setup(env,monkeypatch)
+    chat.actions.insert(-1,dict(decision="verify",runner="unittest",target="tests"))
+    calls=[]
+    def run(image,name,runner,target,snapshot):
+        calls.append(snapshot["variant"])
+        return dict(status="completed",returncode=1 if snapshot["variant"]=="witness_baseline" else 0,
+                    output="fixture test process",truncated=False)
+    monkeypatch.setattr(e,"run_container",run)
+    result=invoke()
+    report=result["verification"]["differential"]
+    assert report["candidate_sha256"]==result["publication"]["candidate_sha256"]
+    assert report["regression"]["transition"]=="exit_0_to_0"
+    assert report["witness"]["transition"]=="exit_1_to_0"
+    assert not report["behavior_verified"] and not result["goal_completed"]
+    assert len(api.writes)==6 and len(chat.sends)==5 and len(approvals)==1
+    assert calls==["baseline","regression","witness_baseline","candidate"]
+    assert invoke()==result and len(calls)==4
