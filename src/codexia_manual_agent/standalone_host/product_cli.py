@@ -117,6 +117,12 @@ def run(args):
                 print('A chat may have been created without a returned identity. No automatic resend. Preserve this preparation for inspection.',file=sys.stderr)
             elif str(exc)=='UNIFIED_CHILD_STOPPED_NO_REPLAY':
                 print('Chat preparation interrupted. Reuse the same request and plan path to recover a known identity without resending.',file=sys.stderr)
+            elif str(exc)=='DELEGATE_REGISTRATION_INTERRUPTED':
+                print('The existing Work was saved but registration is incomplete. Inspect that session before proceeding; no replacement was created.',file=sys.stderr)
+            elif str(exc)=='DELEGATE_ARM_INTERRUPTED':
+                print('The prior start was interrupted. Inspect host status; no new authority was granted.',file=sys.stderr)
+            elif str(exc)=='ADMISSION_PLAN_EXPIRED':
+                print('The prepared scope expired. A fresh validated plan is required; no new effects were authorized.',file=sys.stderr)
         return 1
     except Exception as exc:
         # Do not expose provider diagnostics or credential data.

@@ -7,7 +7,7 @@ from codexia_manual_agent.standalone_host import (
     chat_provisioning as cp, product_admission as a, product_registry as r,
     program_authority as j, local_storage as rt, cwa_transport as u,
 )
-from codexia_manual_agent.standalone_host.persistent_host import MAX_SLICES
+from codexia_manual_agent.standalone_host.persistent_host import MAX_SLICES, binding, history
 
 
 def _request(profile, goal):
@@ -88,6 +88,28 @@ def _result(view,reason=None):
     return result
 
 
+def _report(registry,root,wid,service,progress,reason=None):
+    # Canonical completion and operational closure are distinct. Observe both
+    # under the same locks used by the host; no recovery write is performed.
+    with rt.owner(registry):
+        with rt.owner(root):
+            view=r.status(registry,wid)
+            path=registry/"host-v1"/wid
+            if cp._exists(path) or view["grant_admitted"]:
+                j.require(cp._exists(path/"arm.json"),"DELEGATE_ARM_INTERRUPTED")
+                _,host_path,arm=service.host.load_arm(registry,wid)
+                _,_,after,_,pending=history(host_path,arm)
+                if pending:
+                    reason="slice_recovery_required"
+                elif binding(view)!=after:
+                    reason="frontier_changed_outside_host"
+            if reason=="slice_recovery_required":
+                progress("Execution history needs reconciliation. No effects will be replayed.")
+            else:
+                progress("Work status: "+view["observed_phase"])
+            return _result(view,reason)
+
+
 def delegate(registry,profile,goal,*,service,approve,progress=lambda _:None,attempt="default"):
     """One explicitly delegated Work, with stable identity across restarts."""
     request=_request(profile,goal)
@@ -133,14 +155,13 @@ def delegate(registry,profile,goal,*,service,approve,progress=lambda _:None,atte
             j.require(cp._exists(host_path/"arm.json"),"DELEGATE_ARM_INTERRUPTED")
             progress("Continuing the existing Work.")
         else:
-            return _result(view)
+            return _report(registry,root,wid,service,progress)
         for _ in range(MAX_SLICES):
             tick=service.host.tick(registry,wid)
             view=r.status(registry,wid)
             if view["observed_phase"]!="active_observed":
-                progress("Work status: "+view["observed_phase"])
-                return _result(view)
+                return _report(registry,root,wid,service,progress)
             if tick["reason"]!="bound_exhausted":
-                return _result(view,tick["reason"])
+                return _report(registry,root,wid,service,progress,tick["reason"])
             progress("Work progressed; continuing automatically.")
-        return _result(r.status(registry,wid),"slice_limit")
+        return _report(registry,root,wid,service,progress,"slice_limit")

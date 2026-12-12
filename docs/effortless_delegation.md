@@ -23,3 +23,7 @@ basis, or expired plan remains fenced; the existing low-level inspection and
 reconciliation operations are retained. P1a does not automatically recover
 every failure, reuse chats between Work, generalize edit scope, or discover
 the project. It does not authorize Household Supply Planner modifications.
+
+A saved canonical completion is not proof of a settled final host slice. The
+summary preserves the real Work state and exposes `stop_reason` when host
+history needs reconciliation. It performs no replay or recovery write.
