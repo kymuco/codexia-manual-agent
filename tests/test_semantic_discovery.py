@@ -365,3 +365,89 @@ def test_old_native_discovery_retains_its_contract(env,monkeypatch,schema,chat_c
     assert "project_context_reused" not in result["evidence"]["semantic"]
     assert u.read_sealed(root/"job.json")==job
     assert run()==result and len(chat.sends)==2
+
+
+def add_dependency(api,path="src/helper.py",raw=b"def factor():\n    return 2\n"):
+    from codexia_manual_agent.standalone_host import git_preparation as p
+    api.read.raw[path]=raw
+    api.base[path]=dict(path=path,sha=p.oid(raw),mode="100644",type="blob",size=len(raw))
+
+
+def request_more(chat,path="src/helper.py"):
+    original=chat.response_text
+    def answer(prompt):
+        value=json.loads(original(prompt))
+        if chat.materials[-1]["stage"]=="assess":
+            value=dict(binding=value["binding"],decision="read",path=path,
+                       reason="Need the dependency contract before choosing a change.")
+        return j.canonical(value)
+    chat.response_text=answer
+
+
+def test_research_selects_additional_evidence_and_hands_it_to_worker(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    add_dependency(api)
+    request_more(chat)
+    result=run()
+    assert len(chat.sends)==3 and len(chat.payloads)==1
+    assert [m["stage"] for m in chat.materials]==["select","assess","inspect-01"]
+    assert chat.materials[-1]["additional"][0]["text"]=="def factor():\n    return 2\n"
+    assert result["profile"]["paths"]==["src/math.py","tests/test_math.py","src/helper.py"]
+    assert result["profile"]["edit_paths"]==["src/math.py"]
+    assert result["evidence"]["semantic"]["final_stage"]=="inspect-01"
+    assert result["evidence"]["semantic"]["additional_paths"]==["src/helper.py"]
+    assert not api.writes and not r.ids(registry)
+    assert run()==result and len(chat.sends)==3
+
+
+@pytest.mark.parametrize("path",["../auth.json","https://example.org/a.py","src/math.py","unknown.py"])
+def test_research_rejects_unoffered_or_already_read_file(env,monkeypatch,path):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    add_dependency(api)
+    request_more(chat,path)
+    with pytest.raises(j.Blocked,match="SEMANTIC_READ_NOT_OFFERED"):
+        run()
+    assert len(chat.sends)==2 and not api.writes and not r.ids(registry)
+
+
+def test_extra_turn_recovery_reuses_saved_receipt(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    add_dependency(api);request_more(chat)
+    read=chat._get_conversation_payload
+    fail=[True]
+    def interrupted(cid):
+        if len(chat.sends)==3 and fail[0]:raise TimeoutError("readback interrupted")
+        return read(cid)
+    monkeypatch.setattr(chat,"_get_conversation_payload",interrupted)
+    with pytest.raises(TimeoutError):
+        run()
+    fail[0]=False
+    result=run()
+    assert result["evidence"]["semantic"]["final_stage"]=="inspect-01"
+    assert len(chat.sends)==3 and len(chat.payloads)==1 and not api.writes
+
+
+def test_research_limit_settles_without_false_completion(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    for i in range(4):
+        add_dependency(api,"src/helper"+str(i)+".py",f"VALUE = {i}\n".encode())
+    original=chat.response_text
+    def answer(prompt):
+        value=json.loads(original(prompt))
+        m=chat.materials[-1]
+        if m["stage"]!="select":
+            value=dict(binding=value["binding"],decision="read",
+                       path="src/helper"+str(len(m.get("additional",[])))+".py",
+                       reason="Need another dependency.")
+        return j.canonical(value)
+    chat.response_text=answer
+    with pytest.raises(j.Blocked,match="SEMANTIC_RESEARCH_BUDGET"):
+        run()
+    assert len(chat.sends)==5 and not api.writes and not r.ids(registry)
+    with pytest.raises(j.Blocked,match="SEMANTIC_RESEARCH_BUDGET"):
+        run()
+    assert len(chat.sends)==5
+    chat.response_text=original
+    result=run("Improve maintainability.")
+    assert result["evidence"]["semantic"]["project_context_reused"]
+    assert len(chat.sends)==7 and len(chat.payloads)==1
