@@ -1,0 +1,21 @@
+name: Natural Delegation UX-01
+on:
+  push:
+    branches: ["feature/natural-delegation"]
+permissions:
+  contents: read
+jobs:
+  preparation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install test environment
+        run: |
+          python3 -m venv .ux-venv
+          .ux-venv/bin/python -m pip install -e '.[test]'
+      - name: Preparation and product regression
+        run: .ux-venv/bin/python -B -m pytest -q -ra -p no:cacheprovider tests/test_chat_provisioning.py tests/test_product_admission.py tests/test_product_cli.py
