@@ -36,6 +36,10 @@ class ChatFixture:
             msg["content"]["content_type"]="text"
             import mimetypes
             msg["metadata"]=dict(attachments=[dict(id="file-"+str(uuid4()),name=name,size=len(data),mimeType=mimetypes.guess_type(name)[0]) for data,name in items])
+            images=[row for row in msg["metadata"]["attachments"] if row["mimeType"].startswith("image/")]
+            if images:
+                for row in images:row.update(height=1,width=1)
+                msg["content"]=dict(content_type="multimodal_text",parts=[dict(asset_pointer="file-service://"+row["id"],height=1,width=1,size_bytes=row["size"]) for row in images]+[prompt])
         on_dispatch_identity(ident)
         on_event(dict(type="request_payload_prepared",payload=dict(parent_message_id=parent,messages=[msg])))
         self.sends.append((cid,prompt))

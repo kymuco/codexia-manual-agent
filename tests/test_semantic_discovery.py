@@ -154,3 +154,43 @@ def test_canonical_attachment_substitution_blocks_recovery(env,monkeypatch):
     with pytest.raises(j.Blocked,match="MEDIA_READBACK_CHANGED"):
         run()
     assert len(chat.sends)==1 and not api.writes and not r.ids(registry)
+
+
+def test_upload_before_dispatch_identity_is_not_replayed(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    calls=[]
+    send=chat.send
+    def interrupted(*args,**kwargs):
+        assert kwargs["media"]
+        calls.append(kwargs["media"])
+        raise TimeoutError("upload may have happened before dispatch callback")
+    monkeypatch.setattr(chat,"send",interrupted)
+    with pytest.raises(j.Blocked,match="SEMANTIC_OUTCOME_UNKNOWN"):
+        run()
+    monkeypatch.setattr(chat,"send",send)
+    with pytest.raises(j.Blocked,match="SEMANTIC_OUTCOME_UNKNOWN"):
+        run()
+    assert len(calls)==1 and not chat.sends and not api.writes and not r.ids(registry)
+
+
+def test_legacy_semantic_job_keeps_text_only_contract(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import (
+        semantic_discovery as sd, chat_provisioning as cp, local_storage as rt,
+    )
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    registry,_=r.base(registry)
+    request=env[2]
+    settings=u.settings(request["transport"]["auth_file"])
+    identity=dict(registry=str(registry),repository=request["repository"],
+                  goal="Improve the reliability of the project.",
+                  auth_file=settings["auth_file"],attempt="default")
+    root=sd._location(registry,identity)
+    cp._folder(root.parent);cp._folder(root)
+    job=u.seal(dict(schema="codexia.semantic-discovery.v1",identity=identity,settings=settings))
+    rt.write_new(root/"job.json",job)
+    result=run()
+    assert chat.media==[[],[]] and len(chat.sends)==2
+    assert all("\nDATA:\n" in prompt for _,prompt in chat.sends)
+    assert "context_transport" not in result["evidence"]["semantic"]
+    assert u.read_sealed(root/"job.json")==job
+    assert run()==result and len(chat.sends)==2

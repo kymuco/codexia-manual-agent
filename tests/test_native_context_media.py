@@ -53,3 +53,34 @@ def test_media_only_accepts_named_trusted_bytes(items):
     from codexia_manual_agent.standalone_host import native_context_media as m
     with pytest.raises(j.Blocked):
         m.manifest(items)
+
+
+def test_mixed_native_turn_uses_existing_durable_transport(tmp_path):
+    from codexia_manual_agent.standalone_host import (
+        native_context_media as m, chat_provisioning as cp, cwa_transport as u,
+        local_storage as rt,
+    )
+    from test_chat_provisioning import ChatFixture
+    chat=ChatFixture()
+    items=[(b'{"goal":"read"}',"context.json"),(PNG,"screen.png")]
+    prompt="Read these."
+    intent=u.seal(dict(schema="test-media",prompt_sha256=j.sha(prompt),media_manifest=m.manifest(items)))
+    rt.write_new(tmp_path/"intent.json",intent)
+    chat.mode="read-error"
+    def run():
+        return cp._fresh_turn(tmp_path,intent,{},prompt,lambda text:text==prompt,
+                              client_for=lambda *a,**k:chat,canonical=chat.canonical,media=items)
+    with pytest.raises(TimeoutError):
+        run()
+    chat.mode="normal"
+    receipt=run()
+    ack=u.read_sealed(tmp_path/"media-prepared.json")
+    assert receipt["media_prepared_sha256"]==ack["sha256"]
+    assert len(chat.sends)==1 and chat.media==[items]
+    assert [x["mimeType"] for x in ack["refs"]]==["application/json","image/png"]
+    assert run()==receipt and len(chat.sends)==1
+    with pytest.raises(j.Blocked,match="MEDIA_INTENT_CHANGED"):
+        cp._fresh_turn(tmp_path,intent,{},prompt,lambda _:True,
+                       client_for=lambda *a,**k:chat,canonical=chat.canonical,
+                       media=[(b'{"goal":"other"}',"context.json"),(PNG,"screen.png")])
+    assert len(chat.sends)==1
