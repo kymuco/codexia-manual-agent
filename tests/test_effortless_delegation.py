@@ -80,14 +80,14 @@ def journey(env,monkeypatch,capsys,request):
         child.execute(x,bind=bind,client_for=lambda *a,**k:client,confirm=fake_confirm)
     monkeypatch.setattr(c,"launch",launch)
     calls=[]
-    def execute(answer="START",*extra):
+    def execute(answer="START",*extra,goal_override=None):
         def confirm():
             calls.append(answer)
             if answer=="START":api.allow_effects=True
             return answer
         monkeypatch.setattr("builtins.input",confirm)
         source=["--repository","example/project","--auth-file",request["transport"]["auth_file"]] if auto else ["--profile",str(profile_path)]
-        code=cli.main(["runtime","delegate","--registry",str(registry),*source,goal,*extra])
+        code=cli.main(["runtime","delegate","--registry",str(registry),*source,goal if goal_override is None else goal_override,*extra])
         out=capsys.readouterr()
         return code,out
     return NS(execute=execute,registry=registry,pilots=pilots,profile=profile_path,
@@ -207,3 +207,31 @@ def test_broad_goal_delegates_one_evidence_grounded_increment(journey):
     assert code==0,out.err
     assert json.loads(out.out)==result
     assert len(x.api.calls)==before and len(x.chat.sends)==4
+
+
+@pytest.mark.parametrize("journey",["semantic"],indirect=True)
+def test_semantic_route_is_not_reselected_after_ambiguous_turn(journey,monkeypatch):
+    from codexia_manual_agent.standalone_host import project_discovery as d
+    x=journey
+    x.chat.mode="lost"
+    code,out=x.execute()
+    assert code==1 and "SEMANTIC_OUTCOME_UNKNOWN" in out.err
+    x.chat.mode="normal"
+    def cannot_reselect(*args,**kwargs):
+        pytest.fail("Interrupted semantic discovery must not switch to another route")
+    monkeypatch.setattr(d,"discover",cannot_reselect)
+    code,out=x.execute()
+    assert code==1 and "SEMANTIC_OUTCOME_UNKNOWN" in out.err
+    assert len(x.chat.sends)==1 and not x.sends and not x.api.writes and not x.confirmations
+
+
+@pytest.mark.parametrize("journey",["semantic"],indirect=True)
+def test_distinct_original_intents_do_not_share_prepared_work(journey):
+    x=journey
+    assert x.execute("NO")[0]==1
+    code,out=x.execute("NO",goal_override="Improve the maintainability of the project.")
+    assert code==1 and "START_DECLINED" in out.err
+    plans=list(x.registry.parent.glob("delegations-*/**/plan.json"))
+    assert len(plans)==2
+    assert len(x.chat.sends)==8 and len(x.confirmations)==2
+    assert not x.api.writes and not x.sends and not r.ids(x.registry)
