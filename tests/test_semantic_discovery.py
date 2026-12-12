@@ -1,0 +1,119 @@
+"""P1c: evidence-directed first improvement from a broad human goal."""
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from codexia_manual_agent.standalone_host import (
+    project_discovery as d, program_authority as j, cwa_transport as u,
+    product_registry as r,
+)
+from test_chat_provisioning import ChatFixture
+from test_project_discovery import DiscoveryRead
+from test_dw92c_admission import env
+
+
+class SemanticChat(ChatFixture):
+    def __init__(self):
+        super().__init__()
+        self.finding="normal"
+        self.materials=[]
+
+    def response_text(self,prompt):
+        if "\nDATA:\n" not in prompt:return super().response_text(prompt)
+        data=json.loads(prompt.split("\nDATA:\n",1)[1])
+        self.materials.append(data)
+        response=dict(binding=data["binding"])
+        if data["stage"]=="select":
+            response.update(decision="inspect",target="src/math.py",
+                            reason="Square calculation is a candidate worth inspecting.")
+            if self.finding=="outside":response["target"]="other.py"
+        else:
+            response.update(decision="propose",target="src/math.py",
+                            source_excerpt="return x",test_path="tests/test_math.py",
+                            test_excerpt="assert True",task="Correct square to return x*x.",
+                            reason="The function returns its input rather than its square.",
+                            criterion="square returns x*x")
+            if self.finding=="invented":response["source_excerpt"]="return 999"
+            if self.finding=="bad-binding":response["binding"]="0"*64
+            if self.finding=="stop":
+                response=dict(binding=data["binding"],decision="stop",
+                              reason="Existing test does not establish expected square behavior.")
+        return j.canonical(response)
+
+    def launch(self,args,timeout,*,capture=False):
+        if args[0]=="semantic":
+            from codexia_manual_agent.standalone_host.semantic_discovery import child
+            assert not capture
+            child(Path(args[2]),client_for=lambda *a,**k:self,canonical=self.canonical)
+        else:super().launch(args,timeout,capture=capture)
+
+
+def setup_semantic(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import semantic_discovery as sd
+    registry,pilots,request,api,_=env
+    monkeypatch.setattr(u,"check_settings",u.validate_settings)
+    reader=DiscoveryRead(api)
+    chat=SemanticChat()
+    goal="Improve the reliability of the project."
+    # Use the actual durable selection entry, with a real repository reader.
+    def run():
+        return sd.discover(registry,request["repository"],goal,
+                           request["transport"]["auth_file"],attempt="default",
+                           read=reader,launch=chat.launch)
+    return run,chat,api,registry,pilots
+
+
+def test_broad_goal_chooses_grounded_first_task_and_preserves_original(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    result=run()
+    assert result["goal"]=="Improve the reliability of the project."
+    assert result["purpose"].startswith("Correct square to return x*x.")
+    assert result["profile"]["edit_paths"]==["src/math.py"]
+    assert result["profile"]["execution"]["criteria"][0]=="square returns x*x"
+    assert result["evidence"]["semantic"]["source_excerpt"]=="return x"
+    assert result["evidence"]["semantic"]["test_excerpt"]=="assert True"
+    assert [m["stage"] for m in chat.materials]==["select","assess"]
+    assert "return x" not in j.canonical(chat.materials[0])
+    assert "return x" in j.canonical(chat.materials[1])
+    assert "DO_NOT_EXPORT_AUTH_BYTES" not in j.canonical(chat.materials)
+    assert not api.writes and not r.ids(registry) and not list(pilots.iterdir())
+    assert run()==result and len(chat.sends)==2
+
+
+@pytest.mark.parametrize("finding,reason,sends",[
+    ("outside","SEMANTIC_TARGET_NOT_OFFERED",1),
+    ("invented","SEMANTIC_EXCERPT_NOT_OBSERVED",2),
+    ("bad-binding","SEMANTIC_RESPONSE_BINDING",2),
+    ("stop","SEMANTIC_NO_SUPPORTED_TASK",2),
+])
+def test_unsubstantiated_selection_cannot_start_work(env,monkeypatch,finding,reason,sends):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    chat.finding=finding
+    for _ in range(2):
+        with pytest.raises(j.Blocked,match=reason):
+            run()
+    assert len(chat.sends)==sends and not api.writes and not r.ids(registry)
+
+
+def test_unknown_discovery_send_is_not_replayed(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    chat.mode="lost"
+    with pytest.raises(j.Blocked,match="SEMANTIC_OUTCOME_UNKNOWN"):
+        run()
+    chat.mode="normal"
+    with pytest.raises(j.Blocked,match="SEMANTIC_OUTCOME_UNKNOWN"):
+        run()
+    assert len(chat.sends)==1 and not api.writes
+
+
+def test_saved_identity_recovers_without_new_selection(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    chat.mode="read-error"
+    with pytest.raises(TimeoutError):
+        run()
+    chat.mode="normal"
+    result=run()
+    assert result["profile"]["edit_paths"]==["src/math.py"]
+    assert len(chat.sends)==2

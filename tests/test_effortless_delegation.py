@@ -24,6 +24,10 @@ def journey(env,monkeypatch,capsys,request):
     registry,pilots,request,api,chat,_=setup(env,monkeypatch)
     goal=request.pop("purpose")
     if auto:goal="Correct src/math.py square, keep tests unchanged."
+    if auto=="semantic":
+        from test_semantic_discovery import SemanticChat
+        chat=SemanticChat()
+        goal="Improve the reliability of the project."
     profile_path=pilots.parent/"project.json"
     rt.write_new(profile_path,request)
     cls=a.ex.GhApi
@@ -49,6 +53,9 @@ def journey(env,monkeypatch,capsys,request):
     sends=[]
     bind=RuntimeFactory().request_binding
     def launch(args,timeout,*,capture=False):
+        if args[0]=="semantic":
+            chat.launch(args,timeout,capture=capture)
+            return
         if args[0]=="bootstrap":
             chat.launch(args,timeout,capture=capture)
             cid=chat.last
@@ -180,3 +187,23 @@ def test_repository_goal_without_profile_completes_and_reuses_discovery(journey)
     assert code==0,out.err
     assert json.loads(out.out)==result
     assert len(x.api.calls)==before and len(x.confirmations)==1
+
+
+@pytest.mark.parametrize("journey",["semantic"],indirect=True)
+def test_broad_goal_delegates_one_evidence_grounded_increment(journey):
+    x=journey
+    x.profile.unlink()
+    code,out=x.execute()
+    assert code==0,out.err
+    result=json.loads(out.out)
+    assert result["state"]=="completed" and result["completion_id"]
+    assert result["delegated_goal"]=="Improve the reliability of the project."
+    assert result["scope"]=="first_increment"
+    assert result["selected_task"].startswith("Correct square to return x*x.")
+    assert len(x.confirmations)==1 and len(x.chat.sends)==4 and len(x.sends)==4
+    assert len(x.api.writes)==5
+    before=len(x.api.calls)
+    code,out=x.execute()
+    assert code==0,out.err
+    assert json.loads(out.out)==result
+    assert len(x.api.calls)==before and len(x.chat.sends)==4

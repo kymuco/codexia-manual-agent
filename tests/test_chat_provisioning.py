@@ -21,6 +21,9 @@ class ChatFixture:
         self.reads=[]
         self.last=None
 
+    def response_text(self,prompt):
+        return prompt.splitlines()[-1]
+
     def send(self,prompt,*,model,temporary,conversation,on_dispatch_identity,on_event,**kw):
         assert model=="gpt-6-instant" and temporary is False and conversation is None
         cid,uid,parent,mid=(str(uuid4()) for _ in range(4))
@@ -29,7 +32,7 @@ class ChatFixture:
         on_dispatch_identity(ident)
         on_event(dict(type="request_payload_prepared",payload=dict(parent_message_id=parent,messages=[msg])))
         self.sends.append((cid,prompt))
-        text=prompt.splitlines()[-1]
+        text=self.response_text(prompt)
         mapping={parent:dict(parent=None,message=None),
                  uid:dict(parent=parent,message=msg),
                  mid:dict(parent=uid,message=dict(id=mid,author=dict(role="assistant"),content=dict(parts=[text])))}
