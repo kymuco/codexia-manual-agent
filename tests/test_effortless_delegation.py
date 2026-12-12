@@ -24,6 +24,10 @@ def journey(env,monkeypatch,capsys,request):
     registry,pilots,request,api,chat,_=setup(env,monkeypatch)
     goal=request.pop("purpose")
     if auto:goal="Correct src/math.py square, keep tests unchanged."
+    if auto=="autonomous":
+        from test_autonomous_cognition import AutonomousChat
+        chat=AutonomousChat()
+        goal="Improve the reliability of the project."
     if auto in ("semantic","multi"):
         from test_semantic_discovery import SemanticChat
         chat=SemanticChat()
@@ -78,6 +82,8 @@ def journey(env,monkeypatch,capsys,request):
         from codexia_manual_agent.standalone_host import project_discovery as d, adaptive_development_ports as ap
         reader=DiscoveryRead(api)
         monkeypatch.setattr(d,'GhDiscovery',lambda repo:reader)
+        # Older journey tests pin the historical route; the new test uses the real default.
+        if auto!='autonomous':monkeypatch.setattr(d,'DEFAULT_ROUTE','legacy-v1',raising=False)
         orig=ap.GhApi.__init__
         monkeypatch.setattr(ap.GhApi,'__init__',lambda self,repo,**kw:orig(self,repo,run=kw.get('run',run)))
         model=QualityTransport(api,'adequate')
@@ -343,3 +349,18 @@ def test_second_blob_unknown_outcome_never_replays_multifile_draft(journey):
     x.execute()
     assert (len(x.api.writes),len(x.sends),len(x.chat.sends),len(x.confirmations))==before
     assert not x.api.pr and x.api.refs["main"]==x.api.git.commit
+
+
+@pytest.mark.parametrize("journey",["autonomous"],indirect=True)
+def test_default_delegation_uses_model_selected_tools_then_existing_gen2(journey):
+    x=journey
+    code,out=x.execute()
+    assert code==0,out.err
+    result=json.loads(out.out)
+    assert result["state"]=="completed" and result["scope"]=="first_increment"
+    assert len(x.chat.sends)==6 and len(x.chat.payloads)==3
+    assert len(x.confirmations)==1 and len(x.api.writes)==5 and len(x.sends)==4
+    before=len(x.api.calls)
+    code,out=x.execute()
+    assert code==0 and json.loads(out.out)==result
+    assert len(x.api.calls)==before and len(x.chat.sends)==6
