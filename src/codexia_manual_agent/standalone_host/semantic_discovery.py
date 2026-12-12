@@ -8,7 +8,7 @@ from codexia_manual_agent.standalone_host import (
     chat_provisioning as cp, cwa_transport as u, git_preparation as p,
     local_storage as rt, product_registry as r, program_authority as j,
     project_discovery as d, native_context_media as nm, project_cognition as pc,
-    repository_intelligence as ri, generalized_development as gd,
+    repository_intelligence as ri, generalized_development as gd, autonomous_cognition as ac,
 )
 
 LEGACY_SCHEMA="codexia.semantic-discovery.v1"
@@ -17,7 +17,7 @@ CONTINUITY_SCHEMA="codexia.semantic-discovery.v3"
 PROJECT_SCHEMA=pc.JOB_SCHEMA
 SCHEMA=gd.SCHEMA
 EXPLORATION_SCHEMAS=(ri.SCHEMA,SCHEMA)
-PROJECT_SCHEMAS=(PROJECT_SCHEMA,*EXPLORATION_SCHEMAS)
+PROJECT_SCHEMAS=(PROJECT_SCHEMA,*EXPLORATION_SCHEMAS,ac.SCHEMA)
 STAGES=("select","assess")
 MAX_CANDIDATES=256
 MAX_MATERIAL=56000
@@ -101,6 +101,7 @@ def _job(path):
 
 
 def _turn_context(material,schema):
+    if schema==ac.SCHEMA:return ac.turn_context(material)
     stage=material["stage"]
     data=dict(material,binding=j.digest(material))
     if schema==LEGACY_SCHEMA:return INSTRUCTIONS[stage]+"\nDATA:\n"+j.canonical(data),None
@@ -134,6 +135,7 @@ def _intent(row,schema,prompt,media,previous=None):
 def _previous(path,job,material):
     if job["schema"] in PROJECT_SCHEMAS:
         claim=pc.pending(job)
+        if job["schema"]==ac.SCHEMA:return ac.previous(path,job,material,claim)
         if material["stage"]=="select":return claim["previous"]
     if job["schema"] in EXPLORATION_SCHEMAS and material["stage"].startswith("inspect-"):
         prior_path=r.safe_path(path.parent/ri.STAGES[ri.STAGES.index(material["stage"])-1])
@@ -165,7 +167,7 @@ def _stage(path):
     j.require(set(row)=={"schema","job","material","sha256"} and row["schema"]==job["schema"]
               and row["job"]==job["sha256"],"SEMANTIC_MATERIAL_CHANGED")
     m=row["material"];ident=job["identity"]
-    j.require(type(m) is dict and m["stage"] in (ri.STAGES if job["schema"] in EXPLORATION_SCHEMAS else STAGES) and m["stage"]==path.name
+    j.require(type(m) is dict and (ac.is_stage(m["stage"]) if job["schema"]==ac.SCHEMA else m["stage"] in (ri.STAGES if job["schema"] in EXPLORATION_SCHEMAS else STAGES)) and m["stage"]==path.name
               and m["repository"]==ident["repository"] and m["goal"]==ident["goal"]
               and p.hex40(m["head"]) and len(j.canonical(m).encode())<=MAX_MATERIAL,
               "SEMANTIC_MATERIAL_CHANGED")
@@ -220,7 +222,7 @@ def _turn(root,job,material,launch):
 
 def _save_stop(root,job,stage,receipt_sha256,reason,code):
     body=dict(job=job["sha256"],stage=stage,receipt_sha256=receipt_sha256,reason=reason)
-    if job["schema"] in EXPLORATION_SCHEMAS:body["code"]=code
+    if job["schema"] in (*EXPLORATION_SCHEMAS,ac.SCHEMA):body["code"]=code
     stop=u.seal(body)
     file=root/"stop.json"
     if cp._exists(file):j.require(u.read_sealed(r.safe_path(file))==stop,"SEMANTIC_STOP_CHANGED")
@@ -260,7 +262,7 @@ def _assessment(m,v,*,multi=False):
     return v
 
 
-def discover(registry,repository,goal,auth_file,*,attempt,read,launch,progress=lambda _:None):
+def discover(registry,repository,goal,auth_file,*,attempt,read,launch,progress=lambda _:None,autonomous=False):
     repository=d._repo(repository);p.text(goal,1600)
     j.require(type(attempt) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",attempt),"DELEGATE_ATTEMPT")
     settings=u.settings(auth_file);u.check_settings(settings)
@@ -271,7 +273,7 @@ def discover(registry,repository,goal,auth_file,*,attempt,read,launch,progress=l
     j.require(not root.is_relative_to(pilots),"DELEGATE_STORAGE_SCOPE")
     cp._folder(root.parent);cp._folder(root)
     with rt.owner(root):
-        job=u.seal(dict(schema=SCHEMA,identity=identity,settings=settings))
+        job=u.seal(dict(schema=ac.SCHEMA if autonomous else SCHEMA,identity=identity,settings=settings))
         if cp._exists(root/"job.json"):
             saved_job=_job(root)
             j.require(saved_job==u.seal(dict(schema=saved_job["schema"],identity=identity,settings=settings)),
@@ -302,6 +304,8 @@ def _discover_locked(root,job,project,repository,goal,settings,read,launch,progr
         return saved["result"]
     repo,head,rows=d.repository_basis(repository,read)
     def get(suffix):return read("repos/"+repository+suffix)
+    if job["schema"]==ac.SCHEMA:
+        return ac.research(root,job,project,repo,head,rows,settings,read,get,launch,progress)
     candidates=_candidates(rows)
     ci=d._ci(get,repo["id"],rows)
     readme=None

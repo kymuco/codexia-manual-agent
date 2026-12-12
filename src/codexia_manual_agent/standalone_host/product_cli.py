@@ -132,6 +132,8 @@ def run(args):
                 print('The existing Work was saved but registration is incomplete. Inspect that session before proceeding; no replacement was created.',file=sys.stderr)
             elif str(exc)=='DELEGATE_ARM_INTERRUPTED':
                 print('The prior start was interrupted. Inspect host status; no new authority was granted.',file=sys.stderr)
+            elif str(exc)=='AUTONOMOUS_RESEARCH_YIELDED':
+                print('Research reached the current resource slice. Repeat the same delegation to continue its saved conversation; no new work or approval is required.',file=sys.stderr)
             elif str(exc)=='PROJECT_RESEARCH_PENDING':
                 print('An earlier investigation for this project is unresolved. Continue that original goal before starting another research turn; no replacement chat was created.',file=sys.stderr)
             elif str(exc)=='SEMANTIC_OUTCOME_UNKNOWN':

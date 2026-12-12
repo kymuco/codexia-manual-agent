@@ -58,3 +58,16 @@ chat. Prefer native file/image context when it increases useful understanding.
 Do not add approval prompts merely for routine read-only research within the
 original delegation. Protect credentials and unrelated private data; no arbitrary
 model-chosen file uploads or silent widening of effects.
+
+## Autonomy of cognition (2026-12-12)
+
+Do not impose a prescribed thought or research sequence as an authority boundary.
+The model chooses tools, evidence, hypotheses and next actions. The host provides
+scoped capabilities and verified observations, durable continuity, resource budgets
+and effect admission. Reading a file is not a publication grant. A resource slice
+is not a completed objective. Do not confuse green regression CI with proof of the
+specific promised improvement. Verify the actual behavior where feasible.
+The live HSP PR #21 proves a bounded delegation route, not unrestricted competence.
+The open research route supersedes fixed select/assess for new repository requests;
+legacy Work remains reconstructible. Open development, local test creation and
+execution, dynamic candidate scope and project responsibility remain separate work.

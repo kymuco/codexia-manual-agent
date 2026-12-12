@@ -14,6 +14,7 @@ from codexia_manual_agent.standalone_host import (
 )
 
 SCHEMA="codexia.project-discovery.v1"
+DEFAULT_ROUTE="autonomous-v1"
 WORKFLOW=r"\.github/workflows/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml"
 REPOSITORY=r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+"
 TEST_WORD=r"(?i)(?:^|[^a-z0-9])(?:tests?|pytest|unittest)(?:$|[^a-z0-9])"
@@ -246,20 +247,28 @@ def delegate_repository(registry,repository,goal,auth_file,*,service,approve,
             progress("Inspecting repository and previous CI evidence...")
             reader=GhDiscovery(repository)
             route=job/"semantic-route.json"
-            route_value=u.seal(dict(identity=identity,route="semantic-v1"))
+            legacy=u.seal(dict(identity=identity,route="semantic-v1"))
+            autonomous=u.seal(dict(identity=identity,route="autonomous-v1"))
             if cp._exists(route):
-                j.require(u.read_sealed(r.safe_path(route))==route_value,"DISCOVERY_ROUTE_CHANGED")
+                route_value=u.read_sealed(r.safe_path(route))
+                j.require(route_value in (legacy,autonomous),"DISCOVERY_ROUTE_CHANGED")
+            elif DEFAULT_ROUTE=="autonomous-v1":
+                route_value=autonomous
+                rt.write_new(route,route_value)
             else:
+                j.require(DEFAULT_ROUTE=="legacy-v1","DISCOVERY_ROUTE_CHANGED")
                 try:
                     result=discover(repository,goal,auth["auth_file"],read=reader)
                 except j.Blocked as exc:
                     if str(exc)!="DISCOVERY_TARGET_UNCLEAR":raise
+                    route_value=legacy
                     rt.write_new(route,route_value)
             if cp._exists(route):
                 from codexia_manual_agent.standalone_host import semantic_discovery as semantic
                 progress("Selected public repository excerpts will be sent to the configured model provider for discovery.")
                 result=semantic.discover(registry,repository,goal,auth["auth_file"],attempt=attempt,
-                                         read=reader,launch=service.launch,progress=progress)
+                                         read=reader,launch=service.launch,progress=progress,
+                                         autonomous=route_value==autonomous)
             rt.write_new(path,u.seal(dict(identity=identity,result=result)))
         saved=u.read_sealed(r.safe_path(path))
         j.require(set(saved)=={"identity","result","sha256"} and saved["identity"]==identity,
