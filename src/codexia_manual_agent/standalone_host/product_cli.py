@@ -25,7 +25,11 @@ def add_parser(subparsers):
     p=command('init');p.add_argument('--pilots',type=Path,required=True)
     p=command('plan');p.add_argument('--request',type=Path,required=True);p.add_argument('--plan',type=Path,required=True)
     p=command('prepare');p.add_argument('--request',type=Path,required=True,help='Native request without chats');p.add_argument('--plan',type=Path,required=True,help='New plan path; reuse it to recover an interrupted preparation')
-    p=command('delegate');p.add_argument('--profile',type=Path,required=True,help='Reusable project scope without purpose or chats');p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
+    p=command('delegate');source=p.add_mutually_exclusive_group(required=True)
+    source.add_argument('--profile',type=Path,help='Reusable project scope without purpose or chats')
+    source.add_argument('--repository',help='Discover scope from a public owner/repository')
+    p.add_argument('--auth-file',type=Path,help='Configured CWA auth file for repository discovery')
+    p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
     p=command('submit');p.add_argument('--plan',type=Path,required=True);p.add_argument('--plan-sha256',required=True)
     p=command('register',session=True);p.add_argument('--root',type=Path,required=True)
     command('list');command('status',work=True);command('timeline',work=True)
@@ -52,6 +56,13 @@ def dispatch(x,service):
     if action=='catalog':return a.catalog()
     if action=='init':return dict(registry=str(r.init(x.registry,x.pilots)))
     if action=='delegate':
+        if x.repository is not None:
+            from codexia_manual_agent.standalone_host.project_discovery import delegate_repository
+            j.require(x.auth_file is not None,'DISCOVERY_AUTH_FILE_REQUIRED')
+            return delegate_repository(x.registry,x.repository,x.goal,str(x.auth_file.absolute()),service=service,
+                                       approve=lambda:confirm('START'),attempt=x.attempt,
+                                       progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+        j.require(x.auth_file is None,'DELEGATE_PROFILE_OWNS_TRANSPORT')
         from codexia_manual_agent.standalone_host.effortless_delegation import delegate
         return delegate(x.registry,rt.read_json(x.profile),x.goal,service=service,
                         approve=lambda:confirm('START'),attempt=x.attempt,
@@ -121,6 +132,14 @@ def run(args):
                 print('The existing Work was saved but registration is incomplete. Inspect that session before proceeding; no replacement was created.',file=sys.stderr)
             elif str(exc)=='DELEGATE_ARM_INTERRUPTED':
                 print('The prior start was interrupted. Inspect host status; no new authority was granted.',file=sys.stderr)
+            elif str(exc)=='DISCOVERY_TARGET_UNCLEAR':
+                print('This version needs one identifiable Python module or path in the goal. Broader autonomous project exploration is not available yet.',file=sys.stderr)
+            elif str(exc)=='DISCOVERY_TEST_CONTEXT_MISSING':
+                print('No matching independent test file was identified. Use an explicit reviewed project profile instead.',file=sys.stderr)
+            elif str(exc)=='DISCOVERY_CI_UNPROVEN':
+                print('Could not establish one applicable current workflow from historical successful pull-request CI. No work was started.',file=sys.stderr)
+            elif str(exc)=='DISCOVERY_BASIS_CHANGED':
+                print('The discovered source or verification basis changed. Existing work was not replaced.',file=sys.stderr)
             elif str(exc)=='ADMISSION_PLAN_EXPIRED':
                 print('The prepared scope expired. A fresh validated plan is required; no new effects were authorized.',file=sys.stderr)
         return 1

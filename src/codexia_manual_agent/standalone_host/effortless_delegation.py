@@ -110,7 +110,7 @@ def _report(registry,root,wid,service,progress,reason=None):
             return _result(view,reason)
 
 
-def delegate(registry,profile,goal,*,service,approve,progress=lambda _:None,attempt="default"):
+def delegate(registry,profile,goal,*,service,approve,progress=lambda _:None,attempt="default",expected_basis=None):
     """One explicitly delegated Work, with stable identity across restarts."""
     request=_request(profile,goal)
     j.require(type(attempt) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",attempt),
@@ -124,8 +124,9 @@ def delegate(registry,profile,goal,*,service,approve,progress=lambda _:None,atte
     with rt.owner(job):
         if not cp._exists(path):
             cp.prepare(registry,request,path,**a.adapters(cp.request_for_admission(request),
-                       launch=service.launch),launch=service.launch,progress=progress)
+                       launch=service.launch),launch=service.launch,progress=progress,expected_basis=expected_basis)
         plan=_saved_plan(registry,pilots,path,request)
+        j.require(expected_basis is None or expected_basis==j.digest(dict(profile=plan['profile'],workflow=plan['workflow'])),'DISCOVERY_BASIS_CHANGED')
         root=pilots/("dw92c-admission-"+plan["plan_id"])
         s=_session(registry,root,plan) if cp._exists(root) else None
         if s is None:

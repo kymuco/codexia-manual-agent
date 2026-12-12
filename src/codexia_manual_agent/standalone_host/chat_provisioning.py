@@ -213,7 +213,7 @@ def bootstrap(root, lane, *, client_for=None, canonical=None):
                                   _read_observed(path,intent,dispatch))
 
 
-def prepare(registry, request, plan_path, *, api, latest, launch, progress=lambda _:None):
+def prepare(registry, request, plan_path, *, api, latest, launch, progress=lambda _:None, expected_basis=None):
     """Prepare the existing canonical admission plan with generated anchors."""
     normalized = request_for_admission(request)
     settings,_ = a.native_settings(normalized)
@@ -227,6 +227,7 @@ def prepare(registry, request, plan_path, *, api, latest, launch, progress=lambd
         progress("Checking project and independent verification basis...")
         profile,workflow = a.pin(normalized,api)
         basis_sha256 = j.digest(dict(profile=profile.manifest,workflow=workflow))
+        j.require(expected_basis is None or expected_basis==basis_sha256,'DISCOVERY_BASIS_CHANGED')
         root = _root(registry,plan_path)
         _folder(root.parent)
         _folder(root)
