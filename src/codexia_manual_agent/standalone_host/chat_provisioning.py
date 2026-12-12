@@ -84,7 +84,25 @@ def _read_dispatch(path, intent):
     row = u.read_sealed(path / "dispatch.json")
     j.require(set(row) == {"intent_sha256", "identity", "sha256"}
               and row["intent_sha256"] == intent["sha256"], "BOOTSTRAP_DISPATCH_CHANGED")
-    return _dispatch(row["identity"])
+    value=_dispatch(row["identity"])
+    _check_edge(intent,value)
+    return value
+
+
+def _check_edge(intent,dispatch):
+    parent=intent.get("continuation")
+    if parent is not None:
+        j.require(type(parent) is dict and set(parent)=={"conversation_id","parent_message_id","response_sha256"}
+                  and j.hex64(parent["response_sha256"]),"COGNITION_CONTINUATION_INVALID")
+        identity(parent["conversation_id"]);identity(parent["parent_message_id"])
+        j.require(dispatch["conversation_id"]==parent["conversation_id"]
+                  and dispatch["parent_message_id"]==parent["parent_message_id"],"COGNITION_DISPATCH_EDGE")
+
+
+def _current_parent(client,canonical,parent):
+    payload=client._get_conversation_payload(parent["conversation_id"])
+    anchor,_=u.latest_from_payload(payload,parent["conversation_id"],canonical)
+    j.require(anchor==parent,"COGNITION_PARENT_CHANGED")
 
 
 def _read_observed(path, intent, dispatch):
@@ -151,6 +169,7 @@ def _canonical_turn_receipt(client, canonical, prompt, accept, path, intent, obs
     nodes = payload["mapping"]
     current = payload["current_node"]
     seen, mids, users = set(), set(), []
+    user_parent=None
     while current is not None:
         j.require(type(current) is str and current not in seen and current in nodes,
                   "BOOTSTRAP_BRANCH_CHANGED")
@@ -163,9 +182,22 @@ def _canonical_turn_receipt(client, canonical, prompt, accept, path, intent, obs
                       and msg["id"] not in mids, "BOOTSTRAP_BRANCH_CHANGED")
             mids.add(msg["id"])
             if msg.get("author", {}).get("role") == "user":
+                if not users:user_parent=node.get("parent")
                 users.append(msg)
         current = node.get("parent")
-    j.require(len(users) == 1 and users[0]["id"] == uid, "BOOTSTRAP_NOT_NEW_CHAT")
+    parent=intent.get("continuation")
+    if parent is None:
+        j.require(len(users) == 1 and users[0]["id"] == uid, "BOOTSTRAP_NOT_NEW_CHAT")
+    else:
+        j.require(len(users)>=2 and users[0]["id"]==uid and cid==parent["conversation_id"]
+                  and type(user_parent) is str and user_parent in nodes
+                  and nodes[user_parent].get("message",{}).get("id")==parent["parent_message_id"]
+                  and nodes[user_parent].get("message",{}).get("author",{}).get("role")=="assistant",
+                  "COGNITION_CANONICAL_EDGE")
+        # Project the exact previously current branch, not the globally newest
+        # assistant. The previous receipt must still be supported by history.
+        previous,_=u.latest_from_payload(dict(payload,current_node=user_parent),cid,canonical)
+        j.require(previous==parent,"COGNITION_PARENT_CHANGED")
     if "media_manifest" in intent:
         ack=_media_ack(path,intent)
         j.require(nm.project(users[0],prompt,intent["media_manifest"])==ack["refs"],"MEDIA_READBACK_CHANGED")
@@ -193,7 +225,9 @@ def bootstrap(root, lane, *, client_for=None, canonical=None):
 
 
 def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=None,media=None):
-    """Common durable first-turn mechanism for trusted preparation contracts."""
+    """Durable preparation turn, optionally continuing an exact saved parent."""
+    j.require(intent.get("prompt_sha256")==j.sha(prompt),"BOOTSTRAP_PROMPT_CHANGED")
+    parent=intent.get("continuation")
     expected=nm.manifest(media) if media is not None else None
     j.require(expected==intent.get("media_manifest"),"MEDIA_INTENT_CHANGED")
     with rt.owner(path):
@@ -214,10 +248,12 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
         j.require(not any(_exists(path/k) for k in ("dispatch.json","observed.json","media-prepared.json")),
                   "BOOTSTRAP_CLAIM_MISSING")
         client = client_for(settings,timeout=120)
+        if parent is not None:_current_parent(client,canonical,parent)
         rt.write_new(path/"claimed.json",u.seal(dict(intent_sha256=intent["sha256"])))
         prepared = False
         def on_dispatch(value):
             value = _dispatch(value)
+            _check_edge(intent,value)
             rt.write_new(path/"dispatch.json",u.seal(dict(intent_sha256=intent["sha256"],identity=value)))
         def on_event(event):
             nonlocal prepared
@@ -229,8 +265,10 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
                     refs=nm.prepared(event,dispatch,prompt,expected)
                     rt.write_new(path/"media-prepared.json",u.seal(dict(intent_sha256=intent["sha256"],
                                  dispatch_sha256=u.read_sealed(path/"dispatch.json")["sha256"],refs=refs)))
+                if parent is not None:_current_parent(client,canonical,parent)
                 prepared = True
-        response = client.send(prompt,model="gpt-6-instant",temporary=False,conversation=None,
+        conversation=None if parent is None else {k:parent[k] for k in ("conversation_id","parent_message_id")}
+        response = client.send(prompt,model="gpt-6-instant",temporary=False,conversation=conversation,
                                on_dispatch_identity=on_dispatch,on_event=on_event,
                                verify_final_text=False,**({"media":media} if media is not None else {}))
         j.require(prepared,"BOOTSTRAP_PREPARE_MISSING")

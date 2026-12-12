@@ -10,7 +10,8 @@ from codexia_manual_agent.standalone_host import (
 )
 
 LEGACY_SCHEMA="codexia.semantic-discovery.v1"
-SCHEMA="codexia.semantic-discovery.v2"
+FILE_SCHEMA="codexia.semantic-discovery.v2"
+SCHEMA="codexia.semantic-discovery.v3"
 STAGES=("select","assess")
 MAX_CANDIDATES=256
 MAX_MATERIAL=56000
@@ -80,7 +81,7 @@ def _location(registry,identity):
 def _job(path):
     path=r.safe_path(path)
     row=u.read_sealed(r.safe_path(path/"job.json"))
-    j.require(set(row)=={"schema","identity","settings","sha256"} and row["schema"] in (LEGACY_SCHEMA,SCHEMA),
+    j.require(set(row)=={"schema","identity","settings","sha256"} and row["schema"] in (LEGACY_SCHEMA,FILE_SCHEMA,SCHEMA),
               "SEMANTIC_JOB_CHANGED")
     ident=row["identity"]
     j.require(type(ident) is dict and set(ident)=={"registry","repository","goal","auth_file","attempt"},
@@ -104,13 +105,33 @@ def _turn_context(material,schema):
             "private apps or credential access. Do not assume a tool ran or claim an "
             "unobserved result. Use exact attached excerpts for the returned judgment. "
             "Binding: "+data["binding"])
+    if schema==SCHEMA and stage=="assess":
+        prompt+="\nContinue the investigation from the preceding selection turn. Treat the newly attached file as the exact current evidence; earlier observations are context, not a substitute for it."
     return prompt,[(j.canonical(data).encode("utf-8"),"project-context.json")]
 
 
-def _intent(row,schema,prompt,media):
+def _intent(row,schema,prompt,media,previous=None):
     body=dict(schema=schema,material_sha256=row["sha256"],prompt_sha256=j.sha(prompt))
     if media is not None:body["media_manifest"]=nm.manifest(media)
+    if previous is not None:
+        body["continuation"]=previous["anchor"]
+        body["previous_receipt_sha256"]=previous["sha256"]
     return u.seal(body)
+
+
+def _previous(path,job,material):
+    if job["schema"]!=SCHEMA or material["stage"]!="assess":return None
+    select=r.safe_path(path.parent/"select")
+    prior_job,prior_material,_,intent,_=_stage(select)
+    j.require(prior_job==job and prior_material["head"]==material["head"],"SEMANTIC_CONTINUATION_CHANGED")
+    receipt=cp._read_turn_receipt(select,intent,_accept)
+    response=j.strict(receipt["text"],limit=MAX_RESPONSE)
+    j.require(response.get("binding")==j.digest(prior_material) and response==material["selection"],
+              "SEMANTIC_CONTINUATION_CHANGED")
+    selected=_selection(prior_material,response)
+    j.require(material["source"]["path"]==selected["target"]
+              and [t["path"] for t in material["tests"]]==selected["tests"],"SEMANTIC_CONTINUATION_CHANGED")
+    return receipt
 
 
 def _stage(path):
@@ -125,7 +146,7 @@ def _stage(path):
               and p.hex40(m["head"]) and len(j.canonical(m).encode())<=MAX_MATERIAL,
               "SEMANTIC_MATERIAL_CHANGED")
     prompt,media=_turn_context(m,job["schema"])
-    intent=_intent(row,job["schema"],prompt,media)
+    intent=_intent(row,job["schema"],prompt,media,_previous(path,job,m))
     j.require(u.read_sealed(r.safe_path(path/"intent.json"))==intent,"SEMANTIC_INTENT_CHANGED")
     return job,m,prompt,intent,media
 
@@ -146,7 +167,7 @@ def _turn(root,job,material,launch):
     path=cp._folder(root/material["stage"])
     row=u.seal(dict(schema=job["schema"],job=job["sha256"],material=material))
     prompt,media=_turn_context(material,job["schema"])
-    intent=_intent(row,job["schema"],prompt,media)
+    intent=_intent(row,job["schema"],prompt,media,_previous(path,job,material))
     for name,value in (("material.json",row),("intent.json",intent)):
         file=path/name
         if cp._exists(file):
@@ -238,7 +259,8 @@ def discover(registry,repository,goal,auth_file,*,attempt,read,launch,progress=l
         tests=[_record(get,k,rows[k]["sha"]) for k in selected["tests"]]
         assessment=dict(stage="assess",repository=repository,head=head,goal=goal,
                         selection=v,source=source,tests=tests)
-        progress("Reading selected source and independent tests...")
+        progress("Continuing the investigation with selected source and independent tests..." if job["schema"]==SCHEMA
+                 else "Reading selected source and independent tests...")
         value,assessment_receipt=_turn(root,job,assessment,launch)
         finding=_assessment(assessment,value)
         purpose=finding["task"]
@@ -250,6 +272,7 @@ def discover(registry,repository,goal,auth_file,*,attempt,read,launch,progress=l
         result["evidence"]["semantic"]=dict(finding,selection_receipt=selection_receipt,
                                             assessment_receipt=assessment_receipt,
                                             candidate_count=len(candidates))
-        if job["schema"]==SCHEMA:result["evidence"]["semantic"]["context_transport"]="native-file-v1"
+        if job["schema"]!=LEGACY_SCHEMA:result["evidence"]["semantic"]["context_transport"]="native-file-v1"
+        if job["schema"]==SCHEMA:result["evidence"]["semantic"]["cognition_continuity"]="same-research-chat-v1"
         rt.write_new(root/"result.json",u.seal(dict(job=job["sha256"],result=result)))
         return result
