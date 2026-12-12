@@ -136,6 +136,8 @@ def run(args):
                 print('An earlier investigation for this project is unresolved. Continue that original goal before starting another research turn; no replacement chat was created.',file=sys.stderr)
             elif str(exc)=='SEMANTIC_OUTCOME_UNKNOWN':
                 print('Project discovery was interrupted before a conversation identity was saved. No automatic resend.',file=sys.stderr)
+            elif str(exc) in ('SEMANTIC_RESEARCH_BUDGET','SEMANTIC_RESEARCH_CONTEXT_LIMIT'):
+                print('Research needs more evidence than the current execution envelope supports. The conversation is preserved; no implementation was started.',file=sys.stderr)
             elif str(exc) in ('SEMANTIC_NO_SUPPORTED_TASK','SEMANTIC_NO_BOUNDED_CANDIDATES'):
                 print('No supported first improvement was established within the current development capabilities. No Work was started.',file=sys.stderr)
             elif str(exc).startswith('SEMANTIC_'):

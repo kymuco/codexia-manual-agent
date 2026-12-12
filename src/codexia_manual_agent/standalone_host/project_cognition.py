@@ -9,7 +9,7 @@ import re
 
 from codexia_manual_agent.standalone_host import (
     chat_provisioning as cp, cwa_transport as u, local_storage as rt,
-    product_registry as r, program_authority as j,
+    product_registry as r, program_authority as j, repository_intelligence as ri,
 )
 
 SCHEMA="codexia.project-cognition.v1"
@@ -60,18 +60,25 @@ def _outcome(claim,kind):
     ident=claim["identity"]
     root=r.safe_path(_job_root(ident))
     job=_read(root/"job.json")
-    j.require(job["schema"]==JOB_SCHEMA and job["identity"]==ident
+    j.require(job["schema"] in (JOB_SCHEMA,ri.SCHEMA) and job["identity"]==ident
               and job["sha256"]==claim["job_sha256"],"PROJECT_RESEARCH_JOB_CHANGED")
     row=_read(root/("result.json" if kind=="result" else "stop.json"))
     j.require(row["job"]==job["sha256"],"PROJECT_RESEARCH_OUTCOME_CHANGED")
     if kind=="result":
         j.require(set(row)=={"job","result","sha256"} and row["result"]["goal"]==ident["goal"],
                   "PROJECT_RESEARCH_OUTCOME_CHANGED")
-        stage="assess"
-        expected=row["result"]["evidence"]["semantic"]["assessment_receipt"]
+        evidence=row["result"]["evidence"]["semantic"]
+        stage=evidence["final_stage"] if job["schema"]==ri.SCHEMA else "assess"
+        j.require(stage in ri.STAGES[1:],"PROJECT_RESEARCH_OUTCOME_CHANGED")
+        expected=evidence["assessment_receipt"]
     else:
-        j.require(kind=="stop" and set(row)=={"job","stage","receipt_sha256","reason","sha256"}
-                  and row["stage"] in ("select","assess"),"PROJECT_RESEARCH_OUTCOME_CHANGED")
+        fields={"job","stage","receipt_sha256","reason","sha256"}
+        if job["schema"]==ri.SCHEMA:
+            fields.add("code")
+            j.require(row.get("code") in ri.STOP_CODES,"PROJECT_RESEARCH_OUTCOME_CHANGED")
+        j.require(kind=="stop" and set(row)==fields
+                  and row["stage"] in (ri.STAGES if job["schema"]==ri.SCHEMA else ("select","assess")),
+                  "PROJECT_RESEARCH_OUTCOME_CHANGED")
         stage=row["stage"];expected=row["receipt_sha256"]
     receipt=_receipt(root,stage)
     j.require(receipt["sha256"]==expected,"PROJECT_RESEARCH_RECEIPT_CHANGED")
