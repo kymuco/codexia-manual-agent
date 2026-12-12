@@ -132,3 +132,23 @@ def test_delegate_rejects_changed_saved_plan(journey):
     code,out=x.execute()
     assert code==1 and "DELEGATE_PLAN_CHANGED" in out.err
     assert len(x.chat.sends)==2 and len(x.confirmations)==1 and not x.api.writes
+
+
+def test_completed_work_with_unclosed_slice_reports_recovery(journey):
+    x=journey
+    code,out=x.execute()
+    assert code==0,out.err
+    result=json.loads(out.out)
+    assert result["state"]=="completed"
+    host=x.registry/"host-v1"/result["work_id"]
+    last=sorted(host.glob("*.receipt.json"))[-1]
+    # Simulate the durable state if the process stopped after canonical
+    # completion and revocation, but before saving the final slice receipt.
+    last.unlink()
+    before=(len(x.chat.sends),len(x.sends),len(x.api.writes),len(x.confirmations))
+    code,out=x.execute()
+    assert code==0,out.err
+    observed=json.loads(out.out)
+    assert observed["state"]=="completed" and observed["completion_id"]==result["completion_id"]
+    assert observed["stop_reason"]=="slice_recovery_required"
+    assert (len(x.chat.sends),len(x.sends),len(x.api.writes),len(x.confirmations))==before
