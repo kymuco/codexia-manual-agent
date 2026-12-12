@@ -15,14 +15,24 @@ from codexia_manual_agent.standalone_host import (
     local_storage as rt,
 )
 from codexia_manual_agent.standalone_host.runtime_factory import RuntimeFactory
-from test_dw92c_admission import env
+from test_dw92c_admission import env, ReadApi
+from test_dw92b_adaptive import TwoDraftApi
+from test_ajc01_quality_revision import QualityTransport
+from codexia_manual_agent.standalone_host import adaptive_development_ports
 from test_dw92d_native_transport import Client, fake_confirm, grant, payload, ModelFixture
 
 
-@pytest.mark.parametrize("mode",["normal","missing","revoke"])
+@pytest.mark.parametrize("mode",["normal","missing","revoke","quality","quality_blocked"])
 def test_installed_cli_lifecycle(env,monkeypatch,capsys,mode):
     registry,pilots,request,api,responses=env
     request["transport"].pop("supervisor_file")
+    quality_mode=mode in ("quality","quality_blocked")
+    if quality_mode:
+        api=TwoDraftApi("normal")
+        api.first=ReadApi();api.second=ReadApi();api.current=api.first
+        api.second.new_head="9"*40;api.second.new_tree="8"*40
+        request.update(pack="adaptive-development",repair_steps=[["test (3.11)","Tests"]],
+                       quality_revision=True,max_rounds=2 if mode=="quality" else 1)
     request_path=pilots.parent/"request.json"
     plan_path=pilots.parent/"plan.json"
     rt.write_new(request_path,request)
@@ -34,8 +44,11 @@ def test_installed_cli_lifecycle(env,monkeypatch,capsys,mode):
         body=json.loads(kw["input"]) if method=="POST" else None
         return NS(returncode=0,stdout=json.dumps(api(method,args[2],body)))
     monkeypatch.setattr(cls,"__init__",lambda self,repo,**kw:original(self,repo,run=kw.get("run",run)))
+    adaptive_cls=adaptive_development_ports.GhApi
+    adaptive_original=adaptive_cls.__init__
+    monkeypatch.setattr(adaptive_cls,"__init__",lambda self,repo,**kw:adaptive_original(self,repo,run=kw.get("run",run)))
     monkeypatch.setattr(c.a.ex.time,"sleep",lambda _:None)
-    model=ModelFixture()
+    model=QualityTransport(api,"revise-review") if quality_mode else ModelFixture()
     model.anchors={cid:dict(pair[0]) for cid,pair in responses.items()}
     latest_text={cid:pair[1] for cid,pair in responses.items()}
     sends=[];reads=[];last_payload={}
@@ -82,7 +95,9 @@ def test_installed_cli_lifecycle(env,monkeypatch,capsys,mode):
     assert out["execution_authorized"] is False and not sends and not api.writes
     assert command("status","--work",wid)["observed_phase"]=="approval_required"
     assert command("host-status")[0]["armed"] is False
-    api.allow_effects=True
+    if quality_mode:
+        api.first.allow_effects=True;api.second.allow_effects=True
+    else:api.allow_effects=True
     monkeypatch.setattr("builtins.input",lambda:"NO")
     assert "START_DECLINED" in command("arm","--work",wid,"--session-sha256",digest,expected=1)
     assert not (registry/"host-v1").exists()
@@ -115,10 +130,27 @@ def test_installed_cli_lifecycle(env,monkeypatch,capsys,mode):
         result=command("tick","--work",wid)
         if result["reason"]!="bound_exhausted":break
     view=command("timeline","--work",wid)
-    assert view["state"]=="completed" and view["revoked"] and view["completion_id"]
-    assert len(sends)==len(set(sends))==4 and len(api.writes)==5
-    assert len(list(root.glob("cwa-unified-*")))==4
-    assert command("tick","--work",wid)["reason"]=="completed"
+    assert view["revoked"] and not view["pending_intents"] and not view["pending_post_intents"]
+    assert not view["role_handoffs_unresolved"] and not view["capability_handoffs_unresolved"]
+    host_view=command("host-status")[0]
+    assert host_view["frontier_matches"] and host_view["pending_slice_sha256"] is None
+    if mode=="quality_blocked":
+        assert view["state"]=="active" and not view["completion_id"] and not view["attention_id"]
+        assert view["observed_phase"]=="operational_blocked"
+        assert view["operational_blocker"]=="QUALITY_REVISION_ROUND_LIMIT"
+        assert len(sends)==4 and len(api.writes)==5
+        assert command("tick","--work",wid)["reason"]=="operational_blocked"
+    else:
+        assert view["state"]=="completed" and view["completion_id"]
+        if mode=="quality":
+            assert [x["pr"] for x in view["publications"]]==[7,8]
+            assert [x["conclusion"] for x in view["ci_runs"]]==["success","success"]
+            assert [x["run_id"] for x in view["ci_runs"]]==[33,34]
+            assert len(sends)==8 and len(api.writes)==10
+            assert api.first.refs["main"]==api.second.refs["main"]==api.git.commit
+        else:assert len(sends)==4 and len(api.writes)==5
+        assert command("tick","--work",wid)["reason"]=="completed"
+    assert len(sends)==len(set(sends))==len(list(root.glob("cwa-unified-*")))
 
 
 def test_child_latest_uses_canonical_projection(tmp_path):

@@ -219,3 +219,36 @@ def test_installed_admission_preserves_opt_in_without_authority(env,monkeypatch)
     assert registry.status(reg,out["work_id"])["observed_phase"]=="approval_required"
     s,*_=registry.load_session(out["root"])
     assert s["profile"]["quality_revision"] is True
+
+
+def test_recover_saved_quality_review_without_repeating_effect(tmp_path):
+    received=[]
+    def interrupt():
+        received.append(1)
+        if len(received)==4:
+            raise RuntimeError("saved review receipt before Work outcome")
+    host,t,api=make(tmp_path,after_native_receipt=interrupt)
+    with pytest.raises(Exception):
+        finish(host)
+    assert len(t.calls)==4 and len(api.writes)==5
+    assert not project_work_completion(host.store.events(host.wid))
+    recovered=reopen(host,t,api)
+    before=len(t.calls),len(api.calls),len(api.writes)
+    assert recovered.recover()
+    assert (len(t.calls),len(api.calls),len(api.writes))==before
+    assert finish(recovered)["reason"]=="yielded"
+    events,pubs,cis=evidence(recovered)
+    assert project_work_completion(events) and not project_attention_needs(events)
+    assert [x["pr"] for x in pubs]==[7,8] and [x["conclusion"] for x in cis]==["success","success"]
+    assert len(t.calls)==8 and len(api.writes)==10
+
+
+@pytest.mark.parametrize("value",[False,0,1,"true",None])
+def test_admission_requires_explicit_version_opt_in(env,value):
+    _,_,request,api,_=env
+    request["transport"].pop("supervisor_file")
+    request.update(pack="adaptive-development",repair_steps=[["test (3.11)","Tests"]],
+                   quality_revision=value)
+    with pytest.raises(j.Blocked,match="ADMISSION_QUALITY_REVISION"):
+        admission.normalize(request)
+    assert not api.writes

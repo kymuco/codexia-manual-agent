@@ -19,3 +19,17 @@ jobs:
           .ajc-venv/bin/python -m pip install -e '.[test]'
       - name: AJC-01 real Gen2 regression
         run: .ajc-venv/bin/python -B -m pytest -q -ra -p no:cacheprovider tests/test_ajc01_quality_revision.py tests/test_dw92b_adaptive.py
+  product:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install test environment
+        run: |
+          python3 -m venv .ajc-venv
+          .ajc-venv/bin/python -m pip install -e '.[test]'
+      - name: Product CLI and admission regression
+        run: .ajc-venv/bin/python -B -m pytest -q -ra -p no:cacheprovider tests/test_product_cli.py tests/test_product_admission.py tests/test_dw92c_admission.py
