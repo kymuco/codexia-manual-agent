@@ -1,7 +1,17 @@
 # Exact Autonomous Publication
 
-One opt-in command now connects the existing autonomous workspace, optional
-model-selected tests/differential verification, and exact draft publication:
+The same exact publication route is available without local code execution:
+
+    codexia runtime delegate --registry REG --repository owner/repo --auth-file AUTH --remote "goal"
+
+No Docker image or local target-code runner is required in remote mode. The
+virtual workspace supports the same read/edit/create/check/finish operations;
+static syntax checks are not runtime tests. After START, the existing repository
+CI is observed on the exact draft. Local verification is explicitly absent
+(`verification: null`, `local_execution: not_configured`). Remote differential
+verification and autonomous CI repair are not yet implemented.
+
+For optional isolated local tests/differential verification, use instead:
 
     codexia runtime delegate --registry REG --repository owner/repo --auth-file AUTH --runner-image sha256:IMAGE_ID "goal"
 
@@ -27,9 +37,14 @@ is historical evidence, not a fresh assertion of current PR status.
 No automatic fix of CI failures after publication in this increment.
 Output distinguishes draft_ci_pending/passed/failed from full goal completion.
 There is no Gen2 Work registration or semantic completion for this route yet;
-ordinary delegate without runner-image and explicit profiles remain unchanged.
-This is an opt-in integration, not a universal default. Do not change flags
-or attempt labels to bypass unresolved effects. Existing v1-v10 preserved.
+ordinary delegate without either execution option and explicit profiles retain
+the canonical legacy route. The explicit `--remote` opt-in preserves historical
+Work identities until canonical lifecycle integration. Both modes preserve their
+existing semantic identity format (no runner key in a no-runner job). A remote
+invocation refuses an existing legacy discovery directory for the same identity;
+a legacy invocation refuses an existing no-runner workspace rather than taking
+it over. Do not change flags or attempt labels to bypass unresolved effects.
+Existing v1-v10 preserved.
 
 CI execution can have effects beyond a draft: the owner must trust repository
 workflows and candidate code before START. No proof of CI safety, independent

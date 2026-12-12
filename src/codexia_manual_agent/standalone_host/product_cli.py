@@ -29,7 +29,9 @@ def add_parser(subparsers):
     source.add_argument('--profile',type=Path,help='Reusable project scope without purpose or chats')
     source.add_argument('--repository',help='Discover scope from a public owner/repository')
     p.add_argument('--auth-file',type=Path,help='Configured CWA auth file for repository discovery')
-    p.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with a trusted local image ID')
+    execution=p.add_mutually_exclusive_group()
+    execution.add_argument('--remote',action='store_true',help='Develop and publish an exact draft without local code execution; observe repository CI')
+    execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
     p=command('workspace');p.add_argument('--repository',required=True);p.add_argument('--auth-file',type=Path,required=True)
     p.add_argument('goal');p.add_argument('--attempt',default='workspace',help='Stable candidate activity label')
@@ -63,7 +65,7 @@ def dispatch(x,service):
         if x.repository is not None:
             from codexia_manual_agent.standalone_host.project_discovery import delegate_repository
             j.require(x.auth_file is not None,'DISCOVERY_AUTH_FILE_REQUIRED')
-            if x.runner_image is not None:
+            if x.remote or x.runner_image is not None:
                 from codexia_manual_agent.standalone_host import autonomous_publication as pub
                 return pub.delegate(x.registry,x.repository,x.goal,str(x.auth_file.absolute()),attempt=x.attempt,
                                     runner_image=x.runner_image,launch=service.launch,approve=lambda:confirm('START'),
@@ -71,7 +73,7 @@ def dispatch(x,service):
             return delegate_repository(x.registry,x.repository,x.goal,str(x.auth_file.absolute()),service=service,
                                        approve=lambda:confirm('START'),attempt=x.attempt,
                                        progress=lambda msg:print(msg,file=sys.stderr,flush=True))
-        j.require(x.auth_file is None and x.runner_image is None,'DELEGATE_PROFILE_OWNS_TRANSPORT')
+        j.require(x.auth_file is None and x.runner_image is None and not x.remote,'DELEGATE_PROFILE_OWNS_TRANSPORT')
         from codexia_manual_agent.standalone_host.effortless_delegation import delegate
         return delegate(x.registry,rt.read_json(x.profile),x.goal,service=service,
                         approve=lambda:confirm('START'),attempt=x.attempt,

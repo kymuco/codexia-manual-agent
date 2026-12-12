@@ -71,3 +71,16 @@ The live HSP PR #21 proves a bounded delegation route, not unrestricted competen
 The open research route supersedes fixed select/assess for new repository requests;
 legacy Work remains reconstructible. Open development, local test creation and
 execution, dynamic candidate scope and project responsibility remain separate work.
+
+## Execution-independent autonomy (2026-12-12)
+
+The device hosting Codexia need not execute the target project's code. Cognition,
+workspace state, effect admission and execution are separate concerns. GitHub
+and its existing CI can support remote-only development; a trusted local runner
+is an optional capability, not a prerequisite for choosing files, editing or
+publishing an exact candidate. Absence of a runner must never be reported as
+successful local testing. Preserve distinct evidence for static checks, CI,
+differential verification and independent semantic review. Keep the existing
+Gen2 Work lifecycle; the explicit remote opt-in is transitional until canonical
+integration. A phone-class host with no local project execution is an intended
+acceptance environment, not a capability already proven on Android.

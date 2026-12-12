@@ -199,15 +199,20 @@ def _publish(folder,plan,candidate,port,read):
                 pr_proof=dp.pr_projection(pr))
 
 
-def delegate(registry,repository,goal,auth_file,*,attempt,runner_image,launch,approve,progress,sleep=time.sleep):
-    """One command: prepare candidate, approve exact effects, publish, observe CI."""
-    ae.image_id(runner_image)
+def delegate(registry,repository,goal,auth_file,*,attempt,runner_image=None,launch,approve,progress,sleep=time.sleep):
+    """Prepare exact candidate and observe CI; local execution is optional."""
+    if runner_image is not None:ae.image_id(runner_image)
+    else:
+        registry,_=r.base(registry)
+        _,legacy=d._legacy_job(registry,repository,goal,u.settings(auth_file)["auth_file"],attempt)
+        j.require(not cp._exists(legacy),"WORKSPACE_LEGACY_ACTIVITY_EXISTS")
     read=d.GhDiscovery(repository)
     result=sd.discover(registry,repository,goal,auth_file,attempt=attempt,read=read,launch=launch,
                        workspace=True,runner_image=runner_image,progress=progress)
     registry,_=r.base(registry)
     identity=dict(registry=str(registry),repository=repository,goal=goal,auth_file=u.settings(auth_file)["auth_file"],
-                  attempt=attempt,runner_image=runner_image)
+                  attempt=attempt)
+    if runner_image is not None:identity["runner_image"]=runner_image
     root=r.safe_path(sd._location(registry,identity))
     file=root/"result.json";saved=_read(file)
     j.require(saved["result"]==result and sd._job(root)["sha256"]==saved["job"],"WORKSPACE_PUBLICATION_RESULT")
@@ -230,6 +235,8 @@ def delegate(registry,repository,goal,auth_file,*,attempt,runner_image,launch,ap
         else:
             _guard(plan,read)
             progress("Ready to publish exact candidate as a draft; this can execute code in the repository's CI.")
+            if runner_image is None:
+                progress("No local test execution is configured. Review the candidate before START; repository CI is not independent behavioral verification.")
             progress(j.canonical(dict(repository=repository,base_commit=plan["base_commit"],
                         candidate_sha256=candidate["candidate_sha256"],changed_paths=[f["path"] for f in candidate["files"]],
                         candidate_file=str(file),summary=result["summary"],remaining=result["remaining"],
@@ -263,6 +270,8 @@ def delegate(registry,repository,goal,auth_file,*,attempt,runner_image,launch,ap
                 _save(folder/"ci-run.json",dict(plan_sha256=plan["sha256"],run_id=ci["run_id"]))
             if ci["status"]=="completed":_save(folder/"ci.json",dict(plan_sha256=plan["sha256"],ci=ci))
         status="draft_ci_pending" if ci["status"]=="pending" else "draft_ci_passed" if dp.passed(port.execution,publication,ci) else "draft_ci_failed"
-        return dict(state=status,goal=goal,repository=repository,candidate_sha256=candidate["candidate_sha256"],
+        outcome=dict(state=status,goal=goal,repository=repository,candidate_sha256=candidate["candidate_sha256"],
                     candidate_file=str(file),publication=publication,ci=ci,verification=result.get("verification"),
                     summary=result["summary"],remaining=result["remaining"],goal_completed=False,independent_review=False)
+        if runner_image is None:outcome["local_execution"]="not_configured"
+        return outcome

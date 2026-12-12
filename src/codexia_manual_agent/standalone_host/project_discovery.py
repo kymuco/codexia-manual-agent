@@ -228,6 +228,13 @@ def profile_result(repository,goal,auth,repo,head,target,tests,ci,read,*,criteri
                 evidence=dict(base_commit=head,repository_id=repo["id"],**ci))
 
 
+def _legacy_job(registry,repository,goal,auth_file,attempt):
+    identity=dict(schema=SCHEMA,registry=str(registry),repository=repository,goal=goal,
+                  auth_file=auth_file,attempt=attempt)
+    folder=registry.parent/("discoveries-"+j.sha(str(registry)))
+    return identity,folder/j.digest(identity)
+
+
 def delegate_repository(registry,repository,goal,auth_file,*,service,approve,
                         progress=lambda _:None,attempt="default"):
     repository=_repo(repository);p.text(goal,1600)
@@ -235,11 +242,16 @@ def delegate_repository(registry,repository,goal,auth_file,*,service,approve,
               "DELEGATE_ATTEMPT")
     auth=u.settings(auth_file)
     registry,pilots=r.base(registry)
-    folder=registry.parent/("discoveries-"+j.sha(str(registry)))
+    identity,job=_legacy_job(registry,repository,goal,auth["auth_file"],attempt)
+    folder=job.parent
     j.require(not folder.is_relative_to(pilots),"DELEGATE_STORAGE_SCOPE")
-    identity=dict(schema=SCHEMA,registry=str(registry),repository=repository,goal=goal,
-                  auth_file=auth["auth_file"],attempt=attempt)
-    job=folder/j.digest(identity)
+    # Do not create a competing legacy activity over an existing no-runner workspace.
+    # Existing legacy journals retain their historical route and validation.
+    if not cp._exists(job):
+        from codexia_manual_agent.standalone_host import semantic_discovery as sd, autonomous_workspace as aw
+        semantic=sd._location(registry,{k:v for k,v in identity.items() if k!="schema"})
+        if cp._exists(semantic/"job.json"):
+            j.require(sd._job(semantic)["schema"]!=aw.SCHEMA,"WORKSPACE_ROUTE_CHANGED")
     cp._folder(folder);cp._folder(job)
     path=job/"discovery.json"
     with rt.owner(job):
