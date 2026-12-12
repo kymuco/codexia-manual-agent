@@ -32,6 +32,7 @@ def add_parser(subparsers):
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
     p=command('workspace');p.add_argument('--repository',required=True);p.add_argument('--auth-file',type=Path,required=True)
     p.add_argument('goal');p.add_argument('--attempt',default='workspace',help='Stable candidate activity label')
+    p.add_argument('--runner-image',help='Optional trusted local Linux Python image ID (sha256:...) for isolated tests')
     p=command('submit');p.add_argument('--plan',type=Path,required=True);p.add_argument('--plan-sha256',required=True)
     p=command('register',session=True);p.add_argument('--root',type=Path,required=True)
     command('list');command('status',work=True);command('timeline',work=True)
@@ -73,10 +74,11 @@ def dispatch(x,service):
         from codexia_manual_agent.standalone_host import semantic_discovery as sd, project_discovery as d
         auth=str(x.auth_file.absolute())
         result=sd.discover(x.registry,x.repository,x.goal,auth,attempt=x.attempt,
-                           read=d.GhDiscovery(x.repository),launch=service.launch,workspace=True,
+                           read=d.GhDiscovery(x.repository),launch=service.launch,workspace=True,runner_image=x.runner_image,
                            progress=lambda msg:print(msg,file=sys.stderr,flush=True))
         registry,_=r.base(x.registry)
         identity=dict(registry=str(registry),repository=x.repository,goal=x.goal,auth_file=str(r.safe_path(auth)),attempt=x.attempt)
+        if x.runner_image is not None:identity['runner_image']=x.runner_image
         path=r.safe_path(sd._location(registry,identity)/'result.json')
         candidate=result['candidate']
         return {**{k:v for k,v in result.items() if k!='candidate'},'candidate_sha256':candidate['candidate_sha256'],
@@ -146,6 +148,8 @@ def run(args):
                 print('The existing Work was saved but registration is incomplete. Inspect that session before proceeding; no replacement was created.',file=sys.stderr)
             elif str(exc)=='DELEGATE_ARM_INTERRUPTED':
                 print('The prior start was interrupted. Inspect host status; no new authority was granted.',file=sys.stderr)
+            elif str(exc)=='WORKSPACE_EXECUTION_UNKNOWN':
+                print('A prior isolated test may have run. Preserve its journal and inspect the container; no automatic retry.',file=sys.stderr)
             elif str(exc)=='AUTONOMOUS_RESEARCH_YIELDED':
                 print('Current resource slice ended. Repeat the same command to continue the saved conversation; no new work or approval is required.',file=sys.stderr)
             elif str(exc)=='PROJECT_RESEARCH_PENDING':
