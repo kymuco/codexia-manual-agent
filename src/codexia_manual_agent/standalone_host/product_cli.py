@@ -24,6 +24,7 @@ def add_parser(subparsers):
         return p
     p=command('init');p.add_argument('--pilots',type=Path,required=True)
     p=command('plan');p.add_argument('--request',type=Path,required=True);p.add_argument('--plan',type=Path,required=True)
+    p=command('prepare');p.add_argument('--request',type=Path,required=True,help='Native request without chats');p.add_argument('--plan',type=Path,required=True,help='New plan path; reuse it to recover an interrupted preparation')
     p=command('submit');p.add_argument('--plan',type=Path,required=True);p.add_argument('--plan-sha256',required=True)
     p=command('register',session=True);p.add_argument('--root',type=Path,required=True)
     command('list');command('status',work=True);command('timeline',work=True)
@@ -49,6 +50,14 @@ def dispatch(x,service):
     action=x.runtime_action
     if action=='catalog':return a.catalog()
     if action=='init':return dict(registry=str(r.init(x.registry,x.pilots)))
+    if action=='prepare':
+        from codexia_manual_agent.standalone_host import chat_provisioning as cp
+        request=rt.read_json(x.request)
+        plan=cp.prepare(x.registry,request,x.plan,launch=service.launch,
+                        **{k:v for k,v in a.adapters(cp.request_for_admission(request),launch=service.launch).items()},
+                        progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+        return dict(plan=str(x.plan.absolute()),plan_sha256=plan['plan_sha256'],expires=plan['expires'],
+                    execution_authorized=False,bootstrap_turns_verified=2,github_writes=0)
     if action=='plan':
         j.require(not x.plan.exists() and not x.plan.is_symlink(),'ADMISSION_PLAN_OPTIONS')
         request=rt.read_json(x.request)
@@ -97,6 +106,11 @@ def run(args):
         return 0
     except (j.Blocked,rt.DriverStop) as exc:
         print('codexia runtime: '+str(exc),file=sys.stderr)
+        if args.runtime_action=='prepare':
+            if str(exc)=='BOOTSTRAP_OUTCOME_UNKNOWN':
+                print('A chat may have been created without a returned identity. No automatic resend. Preserve this preparation for inspection.',file=sys.stderr)
+            elif str(exc)=='UNIFIED_CHILD_STOPPED_NO_REPLAY':
+                print('Chat preparation interrupted. Reuse the same request and plan path to recover a known identity without resending.',file=sys.stderr)
         return 1
     except Exception as exc:
         # Do not expose provider diagnostics or credential data.
