@@ -223,7 +223,16 @@ def perform(path,image,action,view,*,run=None):
         j.require(directory or (action["runner"]=="pytest" and target in names),
                   "WORKSPACE_TEST_TARGET")
     except j.Blocked as exc:return ac.error(str(exc))
-    candidate=view.candidate()
+    return perform_snapshot(path,image,action,view.candidate(),snapshot,run=run)
+
+
+def perform_snapshot(path,image,action,candidate,snapshot,*,run=None):
+    """Internal trusted projection adapter; the model cannot supply snapshot bytes."""
+    image_id(image)
+    target=target_path(action["target"])
+    j.require(action["runner"] in ("unittest","pytest") and action["variant"]==snapshot["variant"]
+              and snapshot["snapshot_sha256"]==j.digest({k:v for k,v in snapshot.items() if k!="snapshot_sha256"}),
+              "WORKSPACE_TEST_PROJECTION")
     intent=u.seal(dict(schema="codexia.test-intent.v1",image=image,request=action,
                       snapshot_sha256=snapshot["snapshot_sha256"],
                       candidate_sha256=candidate["candidate_sha256"]))

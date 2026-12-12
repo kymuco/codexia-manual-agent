@@ -213,13 +213,14 @@ def research(root,job,project,repo,head,rows,settings,read,get,launch,progress):
     """
     from codexia_manual_agent.standalone_host import (
         semantic_discovery as sd, project_cognition as pc, project_discovery as d,
-        chat_provisioning as cp, cwa_transport as u, local_storage as rt, autonomous_workspace as aw, autonomous_execution as ae,
+        chat_provisioning as cp, cwa_transport as u, local_storage as rt, autonomous_workspace as aw, autonomous_execution as ae, independent_verification as iv,
     )
     ident=job["identity"];repository=ident["repository"];goal=ident["goal"]
     claim=pc.reserve(project,job,repo["id"])
-    execution=job["schema"]==ae.SCHEMA
-    workspace=job["schema"] in (aw.SCHEMA,ae.SCHEMA)
-    runs=[]
+    differential=job["schema"]==iv.SCHEMA
+    execution=job["schema"] in (ae.SCHEMA,iv.SCHEMA)
+    workspace=job["schema"] in (aw.SCHEMA,ae.SCHEMA,iv.SCHEMA)
+    runs=[];reports=[]
     view=aw.Workspace(rows,get,head=head,repository=repository,repository_id=repo["id"]) if workspace else RepositoryView(rows,get)
     observation=dict(status="start",repository_id=repo["id"],
                      available_paths=len(view.rows),current_commit=head)
@@ -234,7 +235,11 @@ def research(root,job,project,repo,head,rows,settings,read,get,launch,progress):
                 raise j.Blocked("AUTONOMOUS_RESEARCH_YIELDED")
             new_sends+=1
         response,receipt=sd._turn(root,job,material,launch)
-        if execution and response.get("decision")=="test":
+        if differential and response.get("decision")=="verify":
+            progress("Comparing original and candidate behavior with fixed selected test bytes...")
+            out=iv.perform(root/name,ident["runner_image"],response,view)
+            if out["status"]=="ok":reports.append(out)
+        elif execution and response.get("decision")=="test":
             progress("Running selected test command in the configured isolated environment...")
             out=ae.perform(root/name,ident["runner_image"],response,view)
             if "candidate_sha256" in out:runs.append(out)
@@ -249,6 +254,12 @@ def research(root,job,project,repo,head,rows,settings,read,get,launch,progress):
                 if execution:
                     result["verification"]=ae.verification(out["candidate"],runs)
                     result["test_process_completed"]=any(x["status"]=="completed" for x in runs)
+                if differential:
+                    result["verification"]["differential"]=iv.latest(out["candidate"],reports)
+                    result["verification"]["differential_count"]=len(reports)
+                    result["test_process_completed"]|=any(pair[edge]["status"]=="completed"
+                        for report in reports for pair in (report["regression"],report["witness"]) if pair is not None
+                        for edge in ("before","after"))
                 rt.write_new(root/"result.json",u.seal(dict(job=job["sha256"],result=result)))
                 pc.settle(project,job,"result")
                 return result

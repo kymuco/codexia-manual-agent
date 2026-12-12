@@ -8,7 +8,7 @@ from codexia_manual_agent.standalone_host import (
     chat_provisioning as cp, cwa_transport as u, git_preparation as p,
     local_storage as rt, product_registry as r, program_authority as j,
     project_discovery as d, native_context_media as nm, project_cognition as pc,
-    repository_intelligence as ri, generalized_development as gd, autonomous_cognition as ac, autonomous_workspace as aw, autonomous_execution as ae,
+    repository_intelligence as ri, generalized_development as gd, autonomous_cognition as ac, autonomous_workspace as aw, autonomous_execution as ae, independent_verification as iv,
 )
 
 LEGACY_SCHEMA="codexia.semantic-discovery.v1"
@@ -17,7 +17,8 @@ CONTINUITY_SCHEMA="codexia.semantic-discovery.v3"
 PROJECT_SCHEMA=pc.JOB_SCHEMA
 SCHEMA=gd.SCHEMA
 EXPLORATION_SCHEMAS=(ri.SCHEMA,SCHEMA)
-OPEN_SCHEMAS=(ac.SCHEMA,aw.SCHEMA,ae.SCHEMA)
+EXECUTION_SCHEMAS=(ae.SCHEMA,iv.SCHEMA)
+OPEN_SCHEMAS=(ac.SCHEMA,aw.SCHEMA,*EXECUTION_SCHEMAS)
 PROJECT_SCHEMAS=(PROJECT_SCHEMA,*EXPLORATION_SCHEMAS,*OPEN_SCHEMAS)
 STAGES=("select","assess")
 MAX_CANDIDATES=256
@@ -92,9 +93,9 @@ def _job(path):
               "SEMANTIC_JOB_CHANGED")
     ident=row["identity"]
     fields={"registry","repository","goal","auth_file","attempt"}
-    if row["schema"]==ae.SCHEMA:fields.add("runner_image")
+    if row["schema"] in EXECUTION_SCHEMAS:fields.add("runner_image")
     j.require(type(ident) is dict and set(ident)==fields,"SEMANTIC_JOB_CHANGED")
-    if row["schema"]==ae.SCHEMA:ae.image_id(ident["runner_image"])
+    if row["schema"] in EXECUTION_SCHEMAS:ae.image_id(ident["runner_image"])
     registry,pilots=r.base(ident["registry"])
     d._repo(ident["repository"]);p.text(ident["goal"],1600)
     j.require(type(ident["attempt"]) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",ident["attempt"])
@@ -107,6 +108,7 @@ def _turn_context(material,schema):
     if schema==ac.SCHEMA:return ac.turn_context(material)
     if schema==aw.SCHEMA:return aw.turn_context(material)
     if schema==ae.SCHEMA:return ae.turn_context(material)
+    if schema==iv.SCHEMA:return iv.turn_context(material)
     stage=material["stage"]
     data=dict(material,binding=j.digest(material))
     if schema==LEGACY_SCHEMA:return INSTRUCTIONS[stage]+"\nDATA:\n"+j.canonical(data),None
@@ -281,10 +283,10 @@ def discover(registry,repository,goal,auth_file,*,attempt,read,launch,progress=l
     j.require(not root.is_relative_to(pilots),"DELEGATE_STORAGE_SCOPE")
     cp._folder(root.parent);cp._folder(root)
     with rt.owner(root):
-        job=u.seal(dict(schema=ae.SCHEMA if runner_image is not None else aw.SCHEMA if workspace else ac.SCHEMA if autonomous else SCHEMA,identity=identity,settings=settings))
+        job=u.seal(dict(schema=iv.SCHEMA if runner_image is not None else aw.SCHEMA if workspace else ac.SCHEMA if autonomous else SCHEMA,identity=identity,settings=settings))
         if cp._exists(root/"job.json"):
             saved_job=_job(root)
-            j.require((saved_job["schema"] in (aw.SCHEMA,ae.SCHEMA))==workspace,"WORKSPACE_ROUTE_CHANGED")
+            j.require((saved_job["schema"] in (aw.SCHEMA,*EXECUTION_SCHEMAS))==workspace,"WORKSPACE_ROUTE_CHANGED")
             j.require(saved_job==u.seal(dict(schema=saved_job["schema"],identity=identity,settings=settings)),
                       "SEMANTIC_JOB_CHANGED")
             job=saved_job
