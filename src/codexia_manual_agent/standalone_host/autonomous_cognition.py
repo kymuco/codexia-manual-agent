@@ -186,17 +186,17 @@ def previous(path,job,material,claim):
         return claim["previous"]
     prior=r.safe_path(path.parent/stage(idx-1))
     row=u.read_sealed(r.safe_path(prior/"material.json"))
-    j.require(set(row)=={"schema","job","material","sha256"} and row["schema"]==SCHEMA
+    j.require(set(row)=={"schema","job","material","sha256"} and row["schema"]==job["schema"]
               and row["job"]==job["sha256"],"AUTONOMOUS_PREVIOUS_MATERIAL")
     old=row["material"]
     j.require(old["stage"]==prior.name and all(old[k]==material[k] for k in ("repository","head","goal")),
               "AUTONOMOUS_PREVIOUS_MATERIAL")
     intent=u.read_sealed(r.safe_path(prior/"intent.json"))
-    prompt,media=turn_context(old)
+    prompt,media=sd._turn_context(old,job["schema"])
     parent=None
     if "continuation" in intent:
         parent=dict(anchor=intent["continuation"],sha256=intent["previous_receipt_sha256"])
-    j.require(intent==sd._intent(row,SCHEMA,prompt,media,parent),"AUTONOMOUS_PREVIOUS_INTENT")
+    j.require(intent==sd._intent(row,job["schema"],prompt,media,parent),"AUTONOMOUS_PREVIOUS_INTENT")
     receipt=cp._read_turn_receipt(prior,intent,sd._accept)
     response=j.strict(receipt["text"],limit=sd.MAX_RESPONSE)
     j.require(response.get("binding")==j.digest(old) and receipt["sha256"]==material["previous_receipt"]
@@ -213,15 +213,16 @@ def research(root,job,project,repo,head,rows,settings,read,get,launch,progress):
     """
     from codexia_manual_agent.standalone_host import (
         semantic_discovery as sd, project_cognition as pc, project_discovery as d,
-        chat_provisioning as cp, cwa_transport as u, local_storage as rt,
+        chat_provisioning as cp, cwa_transport as u, local_storage as rt, autonomous_workspace as aw,
     )
     ident=job["identity"];repository=ident["repository"];goal=ident["goal"]
     claim=pc.reserve(project,job,repo["id"])
-    view=RepositoryView(rows,get)
+    workspace=job["schema"]==aw.SCHEMA
+    view=aw.Workspace(rows,get,head=head) if workspace else RepositoryView(rows,get)
     observation=dict(status="start",repository_id=repo["id"],
                      available_paths=len(view.rows),current_commit=head)
     prior=None;index=1;new_sends=0;observations=[]
-    progress("Researching project with model-selected repository tools...")
+    progress("Preparing an isolated candidate with model-selected tools..." if workspace else "Researching project with model-selected repository tools...")
     while True:
         name=stage(index)
         material=dict(stage=name,repository=repository,head=head,goal=goal,
@@ -231,7 +232,18 @@ def research(root,job,project,repo,head,rows,settings,read,get,launch,progress):
                 raise j.Blocked("AUTONOMOUS_RESEARCH_YIELDED")
             new_sends+=1
         response,receipt=sd._turn(root,job,material,launch)
-        if response.get("decision")=="propose":
+        if workspace and response.get("decision")=="finish":
+            out=aw.finish(response,view)
+            if out["status"]=="ok":
+                result=dict(goal=goal,repository=repository,state="candidate_prepared",
+                            summary=response["summary"],remaining=response["remaining"],
+                            candidate=out["candidate"],syntax=out["syntax"],tests_executed=False,
+                            publication_authorized=False,github_writes=0,
+                            evidence=dict(semantic=dict(final_stage=name,assessment_receipt=receipt)))
+                rt.write_new(root/"result.json",u.seal(dict(job=job["sha256"],result=result)))
+                pc.settle(project,job,"result")
+                return result
+        elif not workspace and response.get("decision")=="propose":
             out=validate_proposal(response,observations,view)
             if out["status"]=="ok":
                 ci=d._ci(get,repo["id"],rows)

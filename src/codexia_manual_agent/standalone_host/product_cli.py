@@ -30,6 +30,8 @@ def add_parser(subparsers):
     source.add_argument('--repository',help='Discover scope from a public owner/repository')
     p.add_argument('--auth-file',type=Path,help='Configured CWA auth file for repository discovery')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
+    p=command('workspace');p.add_argument('--repository',required=True);p.add_argument('--auth-file',type=Path,required=True)
+    p.add_argument('goal');p.add_argument('--attempt',default='workspace',help='Stable candidate activity label')
     p=command('submit');p.add_argument('--plan',type=Path,required=True);p.add_argument('--plan-sha256',required=True)
     p=command('register',session=True);p.add_argument('--root',type=Path,required=True)
     command('list');command('status',work=True);command('timeline',work=True)
@@ -67,6 +69,18 @@ def dispatch(x,service):
         return delegate(x.registry,rt.read_json(x.profile),x.goal,service=service,
                         approve=lambda:confirm('START'),attempt=x.attempt,
                         progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+    if action=='workspace':
+        from codexia_manual_agent.standalone_host import semantic_discovery as sd, project_discovery as d
+        auth=str(x.auth_file.absolute())
+        result=sd.discover(x.registry,x.repository,x.goal,auth,attempt=x.attempt,
+                           read=d.GhDiscovery(x.repository),launch=service.launch,workspace=True,
+                           progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+        registry,_=r.base(x.registry)
+        identity=dict(registry=str(registry),repository=x.repository,goal=x.goal,auth_file=str(r.safe_path(auth)),attempt=x.attempt)
+        path=r.safe_path(sd._location(registry,identity)/'result.json')
+        candidate=result['candidate']
+        return {**{k:v for k,v in result.items() if k!='candidate'},'candidate_sha256':candidate['candidate_sha256'],
+                'candidate_file':str(path),'changed_paths':[f['path'] for f in candidate['files']]}
     if action=='prepare':
         from codexia_manual_agent.standalone_host import chat_provisioning as cp
         request=rt.read_json(x.request)
