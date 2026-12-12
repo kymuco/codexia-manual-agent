@@ -245,11 +245,19 @@ def delegate_repository(registry,repository,goal,auth_file,*,service,approve,
         if not cp._exists(path):
             progress("Inspecting repository and previous CI evidence...")
             reader=GhDiscovery(repository)
-            try:
-                result=discover(repository,goal,auth["auth_file"],read=reader)
-            except j.Blocked as exc:
-                if str(exc)!="DISCOVERY_TARGET_UNCLEAR":raise
+            route=job/"semantic-route.json"
+            route_value=u.seal(dict(identity=identity,route="semantic-v1"))
+            if cp._exists(route):
+                j.require(u.read_sealed(r.safe_path(route))==route_value,"DISCOVERY_ROUTE_CHANGED")
+            else:
+                try:
+                    result=discover(repository,goal,auth["auth_file"],read=reader)
+                except j.Blocked as exc:
+                    if str(exc)!="DISCOVERY_TARGET_UNCLEAR":raise
+                    rt.write_new(route,route_value)
+            if cp._exists(route):
                 from codexia_manual_agent.standalone_host import semantic_discovery as semantic
+                progress("Selected public repository excerpts will be sent to the configured model provider for discovery.")
                 result=semantic.discover(registry,repository,goal,auth["auth_file"],attempt=attempt,
                                          read=reader,launch=service.launch,progress=progress)
             rt.write_new(path,u.seal(dict(identity=identity,result=result)))
@@ -273,7 +281,8 @@ def delegate_repository(registry,repository,goal,auth_file,*,service,approve,
             progress("Proposed first improvement: "+j.canonical(purpose))
             progress("Why: "+j.canonical(evidence["semantic"]["reason"]))
         outcome=ed.delegate(registry,profile,purpose,service=service,approve=approve,
-                            progress=progress,attempt=attempt,expected_basis=result["basis_sha256"])
+                            progress=progress,attempt=attempt,expected_basis=result["basis_sha256"],
+                            discovery_identity=j.digest(identity) if "purpose" in result else None)
         if "purpose" in result:
             outcome=dict(outcome,delegated_goal=goal,selected_task=purpose,scope="first_increment")
         return outcome

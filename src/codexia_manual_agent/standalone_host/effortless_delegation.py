@@ -110,14 +110,18 @@ def _report(registry,root,wid,service,progress,reason=None):
             return _result(view,reason)
 
 
-def delegate(registry,profile,goal,*,service,approve,progress=lambda _:None,attempt="default",expected_basis=None):
+def delegate(registry,profile,goal,*,service,approve,progress=lambda _:None,attempt="default",expected_basis=None,discovery_identity=None):
     """One explicitly delegated Work, with stable identity across restarts."""
     request=_request(profile,goal)
     j.require(type(attempt) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",attempt),
               "DELEGATE_ATTEMPT")
     registry,pilots=r.base(registry)
     folder=registry.parent/("delegations-"+j.sha(str(registry)))
-    job=folder/j.digest(dict(request=request,attempt=attempt))
+    job_identity=dict(request=request,attempt=attempt)
+    if discovery_identity is not None:
+        j.require(j.hex64(discovery_identity),"DELEGATE_DISCOVERY_IDENTITY")
+        job_identity["discovery_identity"]=discovery_identity
+    job=folder/j.digest(job_identity)
     j.require(not folder.is_relative_to(pilots),"DELEGATE_STORAGE_SCOPE")
     cp._folder(folder);cp._folder(job)
     path=job/"plan.json"

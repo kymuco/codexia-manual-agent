@@ -23,3 +23,9 @@ data is sent only to the configured provider by the explicit delegation command.
 Repeat of the same invocation uses stored evidence and the same Work. Unknown
 creation is fenced; known identity permits readback. Changed material is not
 silently replaced. Use the explicit profile path for unsupported projects.
+
+The semantic route is committed before its first model turn. Repeated invocation
+cannot switch back to deterministic selection after an interrupted discovery.
+Different original goals retain distinct preparation identities even if the model
+suggests the same concrete improvement. This identity extension is for the new
+semantic route only; existing deterministic and profile invocation IDs are unchanged.
