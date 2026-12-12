@@ -137,7 +137,7 @@ def run(args):
         return 0
     except (j.Blocked,rt.DriverStop) as exc:
         print('codexia runtime: '+str(exc),file=sys.stderr)
-        if args.runtime_action in ('prepare','delegate'):
+        if args.runtime_action in ('prepare','delegate','workspace'):
             if str(exc)=='BOOTSTRAP_OUTCOME_UNKNOWN':
                 print('A chat may have been created without a returned identity. No automatic resend. Preserve this preparation for inspection.',file=sys.stderr)
             elif str(exc)=='UNIFIED_CHILD_STOPPED_NO_REPLAY':
@@ -147,7 +147,7 @@ def run(args):
             elif str(exc)=='DELEGATE_ARM_INTERRUPTED':
                 print('The prior start was interrupted. Inspect host status; no new authority was granted.',file=sys.stderr)
             elif str(exc)=='AUTONOMOUS_RESEARCH_YIELDED':
-                print('Research reached the current resource slice. Repeat the same delegation to continue its saved conversation; no new work or approval is required.',file=sys.stderr)
+                print('Current resource slice ended. Repeat the same command to continue the saved conversation; no new work or approval is required.',file=sys.stderr)
             elif str(exc)=='PROJECT_RESEARCH_PENDING':
                 print('An earlier investigation for this project is unresolved. Continue that original goal before starting another research turn; no replacement chat was created.',file=sys.stderr)
             elif str(exc)=='SEMANTIC_OUTCOME_UNKNOWN':

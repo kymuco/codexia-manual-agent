@@ -64,11 +64,13 @@ def _safe_text(text):
 
 
 class Workspace(ac.RepositoryView):
-    def __init__(self,rows,get,*,head=None):
+    def __init__(self,rows,get,*,head=None,repository=None,repository_id=None):
         super().__init__(rows,get)
         self.original_rows=dict(rows)
         self.overlay={}
         self.head=head
+        self.repository=repository
+        self.repository_id=repository_id
 
     def _current(self,path):
         if path in self.overlay:return self.overlay[path]
@@ -90,6 +92,15 @@ class Workspace(ac.RepositoryView):
             if existing in self.overlay or self.original_rows[existing].get("type")!="tree":return False
         return True
 
+    def _case_alias(self,path):
+        parts=path.split("/")
+        for existing in set(self.original_rows)|set(self.overlay):
+            other=existing.split("/")
+            for left,right in zip(parts,other):
+                if left.casefold()!=right.casefold():break
+                if left!=right:return True
+        return False
+
     def candidate(self):
         files=[]
         for path,text in sorted(self.overlay.items()):
@@ -98,7 +109,8 @@ class Workspace(ac.RepositoryView):
             files.append(dict(path=path,before_blob=self.rows[path]["sha"] if path in self.rows else None,
                               before_sha256=p.sha(old[1]) if old is not None else None,
                               after_blob=p.oid(raw),after_sha256=p.sha(raw),text=text))
-        body=dict(schema="codexia.workspace-candidate.v1",base_commit=self.head,files=files,
+        body=dict(schema="codexia.workspace-candidate.v1",repository=self.repository,
+                  repository_id=self.repository_id,base_commit=self.head,files=files,
                   tests_executed=False,publication_authorized=False)
         return dict(body,candidate_sha256=j.digest(body))
 
@@ -163,7 +175,7 @@ class Workspace(ac.RepositoryView):
         if fields!=expected or type(action["path"]) is not str or not j.hex64(action["expected_sha256"]):
             return ac.error("TOOL_ARGUMENTS")
         path=action["path"]
-        if not _editable(path) or (path not in self.overlay and (path not in self.rows or self.rows[path]["mode"]!="100644")):
+        if not _editable(path) or self._case_alias(path) or (path not in self.overlay and (path not in self.rows or self.rows[path]["mode"]!="100644")):
             return ac.error("WORKSPACE_PATH_SCOPE")
         current=self._current(path)
         if current is None:return ac.error("WORKSPACE_PATH_SCOPE")

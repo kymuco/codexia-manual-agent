@@ -118,3 +118,57 @@ def test_workspace_yield_replays_local_edits_not_model_sends(env,monkeypatch):
     assert len(chat.sends)==5 and len(chat.payloads)==1
     assert result["candidate"]["files"][1]["path"]=="tests/test_regression.py"
     assert not env[3].writes
+
+
+def test_candidate_can_span_more_than_four_files(env):
+    view,api=workspace(env)
+    for i in range(9):
+        assert view.observe(dict(decision="create",path=f"src/component_{i}.py",
+                                 text=f"VALUE = {i}\n"))["status"]=="ok"
+    assert len(view.candidate()["files"])==9
+    assert view.observe(dict(decision="check"))["checked"]==9
+    assert not api.writes
+
+
+def test_candidate_resource_error_preserves_existing_changes(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import autonomous_workspace as w
+    view,api=workspace(env)
+    view.observe(dict(decision="create",path="src/first.py",text="x=1\n"))
+    saved=view.candidate()
+    monkeypatch.setattr(w,"MAX_CANDIDATE_BYTES",len(j.canonical(saved).encode()))
+    assert view.observe(dict(decision="create",path="src/second.py",text="x=2\n"))["code"]=="WORKSPACE_RESOURCE_LIMIT"
+    assert view.candidate()==saved and not api.writes
+
+
+def test_public_workspace_command_reports_saved_exact_candidate(env,monkeypatch,capsys):
+    from codexia_manual_agent import cli
+    from codexia_manual_agent.standalone_host import product_cli as c, project_discovery as d
+    registry,_,req,api,_=env
+    chat=AutonomousChat(actions(env))
+    monkeypatch.setattr(u,"check_settings",u.validate_settings)
+    monkeypatch.setattr(c,"launch",chat.launch)
+    monkeypatch.setattr(d,"GhDiscovery",lambda repo:DiscoveryRead(api))
+    monkeypatch.setattr("builtins.input",lambda:pytest.fail("No approval for virtual editing"))
+    argv=["runtime","workspace","--registry",str(registry),"--repository",req["repository"],
+          "--auth-file",req["transport"]["auth_file"],"Fix reliability."]
+    assert cli.main(argv)==0
+    out=json.loads(capsys.readouterr().out)
+    saved=u.read_sealed(Path(out["candidate_file"]))["result"]
+    assert out["state"]=="candidate_prepared" and out["tests_executed"] is False
+    assert out["candidate_sha256"]==saved["candidate"]["candidate_sha256"]
+    assert saved["candidate"]["repository"]==req["repository"] and saved["candidate"]["repository_id"]==123
+    assert saved["candidate"]["base_commit"]==api.git.commit
+    assert out["changed_paths"]==["src/math.py","tests/test_regression.py"]
+    assert not api.writes and not r.ids(registry)
+    assert cli.main(argv)==0
+    assert json.loads(capsys.readouterr().out)==out and len(chat.sends)==5
+
+
+def test_existing_case_alias_is_not_mutable(env):
+    api=env[3]
+    add_dependency(api,"SRC/other.py",b"VALUE = 1\n")
+    view,_=workspace(env)
+    value=view.observe(dict(decision="read",path="src/math.py",offset=0,count=4000))
+    assert view.observe(dict(decision="replace",path="src/math.py",
+                             expected_sha256=value["sha256"],before="return x",after="return x*x"))["status"]=="error"
+    assert not view.candidate()["files"]

@@ -218,7 +218,7 @@ def research(root,job,project,repo,head,rows,settings,read,get,launch,progress):
     ident=job["identity"];repository=ident["repository"];goal=ident["goal"]
     claim=pc.reserve(project,job,repo["id"])
     workspace=job["schema"]==aw.SCHEMA
-    view=aw.Workspace(rows,get,head=head) if workspace else RepositoryView(rows,get)
+    view=aw.Workspace(rows,get,head=head,repository=repository,repository_id=repo["id"]) if workspace else RepositoryView(rows,get)
     observation=dict(status="start",repository_id=repo["id"],
                      available_paths=len(view.rows),current_commit=head)
     prior=None;index=1;new_sends=0;observations=[]
@@ -266,7 +266,7 @@ def research(root,job,project,repo,head,rows,settings,read,get,launch,progress):
             out=view.observe(response)
             if out["status"]=="ok" and "path" in out:
                 observations.append(out)
-                progress("Read repository evidence: "+out["path"])
+                progress(("Workspace "+str(response.get("decision"))+": " if workspace else "Read repository evidence: ")+out["path"])
         observation=dict(out,request=response)
         prior=receipt
         index+=1
