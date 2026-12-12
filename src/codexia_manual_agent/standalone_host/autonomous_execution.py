@@ -112,7 +112,8 @@ def command(docker,image,name,runner,target):
     j.require(runner in ("unittest","pytest") and type(name) is str
               and re.fullmatch(r"codexia-test-[0-9a-f]{24}",name),"WORKSPACE_TEST_COMMAND")
     return [docker,"run","--rm","--interactive","--name="+name,"--pull=never",
-            "--network=none","--read-only","--cap-drop=ALL",
+            "--network=none","--read-only","--cap-drop=ALL","--ipc=none",
+            "--label=codexia.execution="+name,
             "--security-opt=no-new-privileges","--user=65534:65534",
             "--pids-limit=64","--memory=512m","--memory-swap=512m","--cpus=1",
             "--tmpfs=/work:rw,nosuid,nodev,noexec,size=64m,mode=1777",
@@ -168,8 +169,7 @@ def run_container(image,name,runner,target,snapshot):
     except BaseException:
         # The CLI's death alone does not establish that the container stopped.
         # Attempt cleanup, but leave the durable claim unresolved in every case.
-        try:subprocess.run([docker,"rm","--force",name],capture_output=True,timeout=15,check=False)
-        except (OSError,subprocess.TimeoutExpired):pass
+        _cleanup_owned_container(docker,name)
         if process.poll() is None:process.kill()
         try:process.wait(timeout=5)
         except subprocess.TimeoutExpired:pass
@@ -180,6 +180,22 @@ def run_container(image,name,runner,target,snapshot):
     output=bytes(captured).decode("utf-8",errors="replace")
     status="runner_error" if rc in (125,126,127) or rc<0 else "completed"
     return dict(status=status,returncode=rc,output=output,truncated=truncated[0])
+
+
+def _cleanup_owned_container(docker,name):
+    """Do not remove a pre-existing unrelated container with a colliding name."""
+    try:
+        result=subprocess.run([docker,"container","inspect",name],capture_output=True,timeout=15,check=False)
+        if result.returncode:return
+        rows=json.loads(result.stdout)
+        if type(rows) is not list or len(rows)!=1:return
+        row=rows[0];cid=row.get("Id")
+        if (row.get("Name")!="/"+name or not j.hex64(cid)
+                or (row.get("Config",{}).get("Labels") or {}).get("codexia.execution")!=name):
+            return
+        subprocess.run([docker,"rm","--force",cid],capture_output=True,timeout=15,check=False)
+    except (OSError,ValueError,TypeError,AttributeError,subprocess.TimeoutExpired):
+        pass
 
 
 def _validate_outcome(value):

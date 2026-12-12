@@ -38,3 +38,8 @@ manifest retains its non-authorizing semantics; test_process_completed
 indicates that a process returned, not that independent tests passed.
 No GitHub publication, merge, Work completion or native test claim.
 The installed Windows/Docker/CWA combination needs live acceptance.
+
+CI includes an opt-in real Docker smoke with a trusted synthetic unittest:
+baseline must fail and the changed candidate must pass under UID 65534.
+The CI job explicitly pulls an official Python fixture image and records its
+local ID. This is separate from the installed product's no-pull contract.

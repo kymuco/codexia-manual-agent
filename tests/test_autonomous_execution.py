@@ -100,3 +100,68 @@ def test_test_result_reaches_model_and_revision_runs_again(env,monkeypatch):
     assert result["verification"]["independent_review"] is False
     assert len(calls)==2 and len(chat.payloads)==1 and not api.writes
     assert invoke()==result and len(calls)==2 and len(chat.sends)==5
+
+
+def test_stale_test_pass_not_attached_to_new_candidate(env):
+    from codexia_manual_agent.standalone_host import autonomous_execution as e
+    view,api=workspace(env)
+    previous=view.candidate()
+    result=dict(variant="candidate",candidate_sha256=previous["candidate_sha256"],
+                status="completed",returncode=0,output="OK",truncated=False)
+    view.observe(dict(decision="create",path="src/new.py",text="x=2\n"))
+    report=e.verification(view.candidate(),[result])
+    assert report["latest_candidate_run"] is None and report["behavior_verified"] is False
+
+
+def test_cleanup_only_removes_matching_owned_container(monkeypatch):
+    from codexia_manual_agent.standalone_host import autonomous_execution as e
+    from types import SimpleNamespace
+    name="codexia-test-"+"a"*24
+    calls=[];label=["another"]
+    def run(argv,**kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0,stdout=json.dumps([
+            dict(Id="b"*64,Name="/"+name,Config=dict(Labels={"codexia.execution":label[0]}))
+        ]).encode())
+    monkeypatch.setattr(e.subprocess,"run",run)
+    e._cleanup_owned_container("docker",name)
+    assert len(calls)==1
+    label[0]=name
+    e._cleanup_owned_container("docker",name)
+    assert calls[-1]==["docker","rm","--force","b"*64]
+
+
+def test_real_container_baseline_failure_then_candidate_success(env,tmp_path):
+    """Opt-in CI integration: real execution of trusted fixture code only."""
+    import os
+    from codexia_manual_agent.standalone_host import autonomous_execution as e
+    from test_semantic_discovery import add_dependency
+    image=os.environ.get("CODEXIA_TEST_IMAGE_ID")
+    if not image:pytest.skip("Set CODEXIA_TEST_IMAGE_ID to a trusted local Python image ID")
+    api=env[3]
+    raw=b"def square(x):\n    return x\n"
+    add_dependency(api,"src/codexia_square.py",raw)
+    add_dependency(api,"tests/test_isolated_runner.py",b"""import os
+import unittest
+from codexia_square import square
+
+class Behavior(unittest.TestCase):
+    def test_square(self):
+        self.assertEqual(os.getuid(),65534)
+        self.assertEqual(square(3),9)
+""")
+    view,_=workspace(env)
+    path=tmp_path/"base";path.mkdir()
+    action=dict(decision="test",runner="unittest",target="tests",variant="baseline")
+    baseline=e.perform(path,image,action,view)
+    assert baseline["status"]=="completed" and baseline["returncode"]==1,baseline
+    assert "Ran 1 test" in baseline["output"] and "FAILED (failures=1)" in baseline["output"],baseline
+    assert view.observe(dict(decision="replace",path="src/codexia_square.py",
+                             expected_sha256=p.sha(raw),before="return x",after="return x*x"))["status"]=="ok"
+    path=tmp_path/"candidate";path.mkdir()
+    result=e.perform(path,image,dict(action,variant="candidate"),view)
+    assert result["status"]=="completed" and result["returncode"]==0,result
+    assert "Ran 1 test" in result["output"] and "OK" in result["output"],result
+    assert result["snapshot_sha256"]!=baseline["snapshot_sha256"]
+    assert result["independent_verification"] is False
+    assert not api.writes
