@@ -146,3 +146,27 @@ def test_changed_canonical_prompt_blocks_readback(env,monkeypatch):
     with pytest.raises(j.Blocked,match="BOOTSTRAP_PROMPT_CHANGED"):
         prepare(s)
     assert len(s[4].sends)==1 and not s[5].exists()
+
+
+def test_public_prepare_cli_hides_identifiers_and_keeps_plan_ungranted(env,monkeypatch,capsys):
+    import json
+    from codexia_manual_agent import cli
+    from codexia_manual_agent.standalone_host import product_cli as pc, local_storage as rt
+    s=setup(env,monkeypatch)
+    registry,pilots,request,api,chat,plan_path=s
+    request_path=pilots.parent/"request.json"
+    rt.write_new(request_path,request)
+    monkeypatch.setattr(pc,"launch",chat.launch)
+    monkeypatch.setattr(a,"adapters",lambda request,**kwargs:dict(api=api,latest=chat.latest))
+    args=["runtime","prepare","--registry",str(registry),"--request",str(request_path),"--plan",str(plan_path)]
+    assert cli.main(args)==0
+    result=capsys.readouterr()
+    out=json.loads(result.out)
+    assert out["bootstrap_turns_verified"]==2 and not out["execution_authorized"]
+    assert out["github_writes"]==0 and out["plan_sha256"]==rt.read_json(plan_path)["plan_sha256"]
+    assert "Worker ready." in result.err and "Controller ready." in result.err
+    assert all(cid not in result.out+result.err for cid in chat.payloads)
+    assert not r.ids(registry) and not list(pilots.iterdir()) and not api.writes
+    assert cli.main(args)==1
+    assert "PREPARE_PLAN_EXISTS" in capsys.readouterr().err
+    assert len(chat.sends)==2

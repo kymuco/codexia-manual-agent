@@ -54,7 +54,7 @@ def dispatch(x,service):
         from codexia_manual_agent.standalone_host import chat_provisioning as cp
         request=rt.read_json(x.request)
         plan=cp.prepare(x.registry,request,x.plan,launch=service.launch,
-                        **{k:v for k,v in a.adapters(cp.request_for_admission(request),launch=service.launch).items()},
+                        **a.adapters(cp.request_for_admission(request),launch=service.launch),
                         progress=lambda msg:print(msg,file=sys.stderr,flush=True))
         return dict(plan=str(x.plan.absolute()),plan_sha256=plan['plan_sha256'],expires=plan['expires'],
                     execution_authorized=False,bootstrap_turns_verified=2,github_writes=0)
