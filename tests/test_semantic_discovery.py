@@ -194,3 +194,81 @@ def test_legacy_semantic_job_keeps_text_only_contract(env,monkeypatch):
     assert "context_transport" not in result["evidence"]["semantic"]
     assert u.read_sealed(root/"job.json")==job
     assert run()==result and len(chat.sends)==2
+
+
+def test_research_continues_exact_conversation_and_parent(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    result=run()
+    assert len(chat.sends)==2 and len(chat.payloads)==1
+    cid=chat.sends[0][0]
+    assert chat.sends[1][0]==cid
+    payload=chat.payloads[cid];nodes=payload["mapping"]
+    final=nodes[payload["current_node"]];user=nodes[final["parent"]]
+    previous=nodes[user["parent"]]
+    assert previous["message"]["author"]["role"]=="assistant"
+    assert json.loads(previous["message"]["content"]["parts"][0])["decision"]=="inspect"
+    assert result["evidence"]["semantic"]["cognition_continuity"]=="same-research-chat-v1"
+    assert run()==result and len(chat.sends)==2 and not api.writes
+
+
+def test_research_parent_changed_before_assessment_never_sends(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    launch=chat.launch
+    def changed(args,timeout,**kwargs):
+        if args[0]=="semantic" and Path(args[2]).name=="assess":
+            payload=chat.payloads[chat.last]
+            payload["mapping"][payload["current_node"]]["message"]["content"]["parts"]=["Different answer"]
+        return launch(args,timeout,**kwargs)
+    monkeypatch.setattr(chat,"launch",changed)
+    with pytest.raises(j.Blocked,match="COGNITION_PARENT_CHANGED"):
+        run()
+    assert len(chat.sends)==1 and not api.writes and not r.ids(registry)
+
+
+def test_assessment_known_identity_recovers_without_duplicate_upload(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    read=chat._get_conversation_payload
+    fail=[True]
+    def interrupted(cid):
+        if len(chat.sends)==2 and fail[0]:raise TimeoutError("lost assessment readback")
+        return read(cid)
+    monkeypatch.setattr(chat,"_get_conversation_payload",interrupted)
+    with pytest.raises(TimeoutError):
+        run()
+    assert len(chat.sends)==2 and len(chat.payloads)==1
+    fail[0]=False
+    result=run()
+    assert result["profile"]["edit_paths"]==["src/math.py"]
+    assert len(chat.sends)==2 and len(chat.media)==2 and not api.writes
+
+
+def test_assessment_unknown_send_never_replayed(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    send=chat.send
+    def interrupted(*args,**kwargs):
+        if len(chat.sends)==1:chat.mode="lost"
+        return send(*args,**kwargs)
+    monkeypatch.setattr(chat,"send",interrupted)
+    with pytest.raises(j.Blocked,match="SEMANTIC_OUTCOME_UNKNOWN"):
+        run()
+    chat.mode="normal"
+    monkeypatch.setattr(chat,"send",send)
+    with pytest.raises(j.Blocked,match="SEMANTIC_OUTCOME_UNKNOWN"):
+        run()
+    assert len(chat.sends)==2 and len(chat.payloads)==1 and not api.writes
+
+
+def test_assessment_wrong_dispatch_parent_never_admitted(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    send=chat.send
+    def wrong(*args,**kwargs):
+        if len(chat.sends)==1 and kwargs.get("conversation") is not None:
+            callback=kwargs["on_dispatch_identity"]
+            def changed(value):
+                callback(dict(value,parent_message_id="00000000-0000-0000-0000-000000000099"))
+            kwargs["on_dispatch_identity"]=changed
+        return send(*args,**kwargs)
+    monkeypatch.setattr(chat,"send",wrong)
+    with pytest.raises(j.Blocked):
+        run()
+    assert len(chat.sends)==1 and not api.writes and not r.ids(registry)

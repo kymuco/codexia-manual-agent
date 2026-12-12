@@ -26,9 +26,13 @@ class ChatFixture:
         return prompt.splitlines()[-1]
 
     def send(self,prompt,*,model,temporary,conversation,on_dispatch_identity,on_event,**kw):
-        assert model=="gpt-6-instant" and temporary is False and conversation is None
+        assert model=="gpt-6-instant" and temporary is False
         cid,uid,parent,mid=(str(uuid4()) for _ in range(4))
-        ident=dict(conversation_id=None,user_message_id=uid,parent_message_id=parent,temporary=False)
+        if conversation is not None:
+            assert set(conversation)=={"conversation_id","parent_message_id"}
+            cid=conversation["conversation_id"];parent=conversation["parent_message_id"]
+            assert parent==self.payloads[cid]["current_node"]
+        ident=dict(conversation_id=cid if conversation is not None else None,user_message_id=uid,parent_message_id=parent,temporary=False)
         msg=dict(id=uid,author=dict(role="user"),content=dict(parts=[prompt]))
         items=kw.get("media") or []
         self.media.append(copy.deepcopy(items))
@@ -41,12 +45,12 @@ class ChatFixture:
                 for row in images:row.update(height=1,width=1)
                 msg["content"]=dict(content_type="multimodal_text",parts=[dict(asset_pointer="file-service://"+row["id"],height=1,width=1,size_bytes=row["size"]) for row in images]+[prompt])
         on_dispatch_identity(ident)
-        on_event(dict(type="request_payload_prepared",payload=dict(parent_message_id=parent,messages=[msg])))
+        on_event(dict(type="request_payload_prepared",payload=dict(conversation_id=ident["conversation_id"],parent_message_id=parent,messages=[msg])))
         self.sends.append((cid,prompt))
         text=self.response_text(prompt)
-        mapping={parent:dict(parent=None,message=None),
-                 uid:dict(parent=parent,message=msg),
-                 mid:dict(parent=uid,message=dict(id=mid,author=dict(role="assistant"),content=dict(parts=[text])))}
+        mapping=copy.deepcopy(self.payloads[cid]["mapping"]) if conversation is not None else {parent:dict(parent=None,message=None)}
+        mapping.update({uid:dict(parent=parent,message=msg),
+                        mid:dict(parent=uid,message=dict(id=mid,author=dict(role="assistant"),content=dict(parts=[text])))})
         self.payloads[cid]=dict(id=cid,current_node=mid,mapping=mapping)
         self.last=cid
         if self.mode=="lost":raise TimeoutError("lost response")
