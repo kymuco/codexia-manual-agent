@@ -472,3 +472,28 @@ def test_additional_edit_requires_read_source_and_exact_excerpt(env,monkeypatch,
     with pytest.raises(j.Blocked,match=reason):
         run()
     assert len(chat.sends)==3 and not api.writes and not r.ids(registry)
+
+
+def test_v5_research_contract_remains_readable_without_multi_promotion(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import (
+        semantic_discovery as sd, chat_provisioning as cp, local_storage as rt,
+    )
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    registry,_=r.base(registry)
+    request=env[2]
+    settings=u.settings(request["transport"]["auth_file"])
+    identity=dict(registry=str(registry),repository=request["repository"],
+                  goal="Improve the reliability of the project.",
+                  auth_file=settings["auth_file"],attempt="default")
+    root=sd._location(registry,identity)
+    cp._folder(root.parent);cp._folder(root)
+    job=u.seal(dict(schema="codexia.semantic-discovery.v5",identity=identity,settings=settings))
+    rt.write_new(root/"job.json",job)
+    add_dependency(api);request_more(chat)
+    result=run()
+    assert result["profile"]["edit_paths"]==["src/math.py"]
+    assert result["evidence"]["semantic"]["final_stage"]=="inspect-01"
+    assert "editable_paths" not in result["evidence"]["semantic"]
+    assert all("additional_edits" not in prompt for _,prompt in chat.sends)
+    assert u.read_sealed(root/"job.json")==job
+    assert run()==result and len(chat.sends)==3

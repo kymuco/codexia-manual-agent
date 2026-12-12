@@ -29,23 +29,38 @@ def journey(env,monkeypatch,capsys,request):
         chat=SemanticChat()
         goal="Improve the reliability of the project."
     if auto=="multi":
-        from test_semantic_discovery import add_dependency, request_more
+        from test_semantic_discovery import add_dependency
         import test_ajc01_quality_revision as quality_fixture
-        add_dependency(api)
-        request_more(chat)
+        # A deliberately coupled API change: either isolated edit fails the
+        # independent fixture test. The actual Gen2 candidate is checked below.
+        add_dependency(api,"src/math.py",b"from fixture_helper import factor\n\ndef square(x):\n    return factor(x) + x\n")
+        add_dependency(api,"src/helper.py",b"def factor(x):\n    return x\n")
+        add_dependency(api,"tests/test_math.py",b"from fixture_math import square\nfrom fixture_helper import factor\n\ndef test_square():\n    assert square(3) == 9\n    assert factor(3, 4) == 12\n")
         original_answer=chat.response_text
         def answer(prompt):
-            value=json.loads(original_answer(prompt))
-            if value["decision"]=="propose":
-                value["additional_edits"]=[dict(path="src/helper.py",excerpt="return 2",
-                                               reason="Update the supporting factor with the square implementation.")]
+            raw=original_answer(prompt)
+            if not chat.media[-1]:return raw  # ordinary READY is not JSON
+            value=json.loads(raw)
+            if chat.materials[-1]["stage"]=="assess":
+                value=dict(binding=value["binding"],decision="read",path="src/helper.py",
+                           reason="Need the factor API before changing square.")
+            elif value["decision"]=="propose":
+                value.update(source_excerpt="return factor(x) + x",
+                             test_excerpt="assert square(3) == 9",
+                             task="Correct square through a two-input multiplication helper.",
+                             criterion="square(3) == 9 and factor(3, 4) == 12",
+                             reason="Square delegates to a helper with the wrong API and adds x.",
+                             additional_edits=[dict(path="src/helper.py",excerpt="def factor(x):",
+                                                    reason="Provide a two-input multiplication contract.")])
             return j.canonical(value)
         chat.response_text=answer
-        original_patch=quality_fixture.patch
         def multi_patch():
-            value=original_patch()
-            value["edits"].append(dict(path="src/helper.py",before="return 2\n",after="return 3\n"))
-            return value
+            return dict(task="Correct square through a two-input multiplication helper.",
+                        criteria=["square(3) == 9 and factor(3, 4) == 12"],
+                        edits=[dict(path="src/math.py",before="return factor(x) + x\n",
+                                    after="return factor(x, x)\n"),
+                               dict(path="src/helper.py",before="def factor(x):\n    return x\n",
+                                    after="def factor(x, y):\n    return x*y\n")])
         monkeypatch.setattr(quality_fixture,"patch",multi_patch)
     profile_path=pilots.parent/"project.json"
     rt.write_new(profile_path,request)
@@ -259,7 +274,7 @@ def test_distinct_original_intents_do_not_share_prepared_work(journey):
 
 
 @pytest.mark.parametrize("journey",["multi"],indirect=True)
-def test_broad_goal_completes_one_multifile_draft(journey):
+def test_broad_goal_completes_one_multifile_draft(journey,monkeypatch):
     x=journey
     code,out=x.execute()
     assert code==0,out.err
@@ -272,6 +287,32 @@ def test_broad_goal_completes_one_multifile_draft(journey):
         "/git/blobs","/git/blobs","/git/trees","/git/commits","/git/refs","/pulls"]
     changed={row["path"] for row in x.api.writes[2][1]["tree"]}
     assert changed=={"src/math.py","src/helper.py"}
+    # Exercise the exact fixture-produced candidate bytes, independently of
+    # the simulated GitHub CI success. Verify that neither half alone works.
+    import base64
+    import sys
+    from types import ModuleType
+    from codexia_manual_agent.standalone_host import git_preparation as p
+    blobs={p.oid(raw):raw for _,body in x.api.writes[:2]
+           for raw in [base64.b64decode(body["content"])]}
+    modified={row["path"]:blobs[row["sha"]] for row in x.api.writes[2][1]["tree"]}
+    assert modified=={
+        "src/math.py":b"from fixture_helper import factor\n\ndef square(x):\n    return factor(x, x)\n",
+        "src/helper.py":b"def factor(x, y):\n    return x*y\n",
+    }
+    def check_variant(paths):
+        with monkeypatch.context() as mp:
+            for path,name in (("src/helper.py","fixture_helper"),("src/math.py","fixture_math")):
+                module=ModuleType(name)
+                mp.setitem(sys.modules,name,module)
+                raw=modified[path] if path in paths else x.api.read.raw[path]
+                exec(compile(raw,path,"exec"),module.__dict__)
+            ns={}
+            exec(compile(x.api.read.raw["tests/test_math.py"],"tests/test_math.py","exec"),ns)
+            ns["test_square"]()
+    for paths in (set(),{"src/math.py"},{"src/helper.py"}):
+        with pytest.raises((AssertionError,TypeError)):check_variant(paths)
+    check_variant(changed)
     assert x.api.next_tree["tests/test_math.py"]==x.api.base["tests/test_math.py"]
     assert x.api.next_tree[x.api.git.workflow_path]==x.api.base[x.api.git.workflow_path]
     assert x.api.refs["main"]==x.api.git.commit and not x.api.pr["merged"]
@@ -281,3 +322,24 @@ def test_broad_goal_completes_one_multifile_draft(journey):
     code,out=x.execute()
     assert code==0 and json.loads(out.out)==result
     assert len(x.api.calls)==before and len(x.api.writes)==6 and len(x.confirmations)==1
+
+
+@pytest.mark.parametrize("journey",["multi"],indirect=True)
+def test_second_blob_unknown_outcome_never_replays_multifile_draft(journey):
+    x=journey
+    def interrupted(n):
+        if n==2:raise TimeoutError("second blob outcome unknown")
+    x.api.on_write=interrupted
+    x.execute()
+    assert len(x.api.writes)==2
+    assert [endpoint for endpoint,_ in x.api.writes]==["/git/blobs","/git/blobs"]
+    assert len(r.ids(x.registry))==1
+    wid=r.ids(x.registry)[0]
+    view=r.status(x.registry,wid)
+    assert view["completion_id"] is None
+    assert view["pending_post_intents"]
+    x.api.on_write=lambda n:None
+    before=(len(x.api.writes),len(x.sends),len(x.chat.sends),len(x.confirmations))
+    x.execute()
+    assert (len(x.api.writes),len(x.sends),len(x.chat.sends),len(x.confirmations))==before
+    assert not x.api.pr and x.api.refs["main"]==x.api.git.commit
