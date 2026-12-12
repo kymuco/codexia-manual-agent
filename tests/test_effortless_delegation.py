@@ -234,4 +234,6 @@ def test_distinct_original_intents_do_not_share_prepared_work(journey):
     plans=list(x.registry.parent.glob("delegations-*/**/plan.json"))
     assert len(plans)==2
     assert len(x.chat.sends)==8 and len(x.confirmations)==2
+    # Four research turns in one chat, four separate Work READY chats.
+    assert len(x.chat.payloads)==5
     assert not x.api.writes and not x.sends and not r.ids(x.registry)

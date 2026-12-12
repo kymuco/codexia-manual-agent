@@ -63,7 +63,7 @@ def setup_semantic(env,monkeypatch):
     chat=SemanticChat()
     goal="Improve the reliability of the project."
     # Use the actual durable selection entry, with a real repository reader.
-    def run():
+    def run(goal=goal):
         return sd.discover(registry,request["repository"],goal,
                            request["transport"]["auth_file"],attempt="default",
                            read=reader,launch=chat.launch)
@@ -272,3 +272,51 @@ def test_assessment_wrong_dispatch_parent_never_admitted(env,monkeypatch):
     with pytest.raises(j.Blocked):
         run()
     assert len(chat.sends)==1 and not api.writes and not r.ids(registry)
+
+
+def test_project_research_context_survives_distinct_goals(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    first=run()
+    second=run("Improve maintainability.")
+    assert first["goal"]!=second["goal"]
+    assert len(chat.sends)==4 and len(chat.payloads)==1
+    assert len({cid for cid,_ in chat.sends})==1
+    assert second["evidence"]["semantic"]["project_context_reused"] is True
+    assert first["evidence"]["semantic"]["project_context_reused"] is False
+    assert run()==first and run("Improve maintainability.")==second
+    assert len(chat.sends)==4 and not api.writes and not r.ids(registry)
+
+
+def test_unknown_research_outcome_fences_other_goal(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    chat.mode="lost"
+    with pytest.raises(j.Blocked,match="SEMANTIC_OUTCOME_UNKNOWN"):
+        run()
+    chat.mode="normal"
+    with pytest.raises(j.Blocked,match="PROJECT_RESEARCH_PENDING"):
+        run("Improve maintainability.")
+    assert len(chat.sends)==1 and not api.writes
+
+
+def test_project_parent_drift_never_allocates_replacement(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    run()
+    payload=chat.payloads[chat.last]
+    payload["mapping"][payload["current_node"]]["message"]["content"]["parts"]=["Changed externally"]
+    with pytest.raises(j.Blocked,match="COGNITION_PARENT_CHANGED"):
+        run("Improve maintainability.")
+    assert len(chat.sends)==2 and len(chat.payloads)==1 and not api.writes
+
+
+def test_known_stop_allows_new_project_direction(env,monkeypatch):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    chat.finding="stop"
+    with pytest.raises(j.Blocked,match="SEMANTIC_NO_SUPPORTED_TASK"):
+        run()
+    chat.finding="normal"
+    result=run("Improve maintainability.")
+    assert result["evidence"]["semantic"]["project_context_reused"] is True
+    assert len(chat.sends)==4 and len(chat.payloads)==1
+    with pytest.raises(j.Blocked,match="SEMANTIC_NO_SUPPORTED_TASK"):
+        run()
+    assert len(chat.sends)==4 and not api.writes
