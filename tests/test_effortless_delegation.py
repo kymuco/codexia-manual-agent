@@ -19,9 +19,11 @@ from test_dw92d_native_transport import Client, fake_confirm, ModelFixture
 
 
 @pytest.fixture
-def journey(env,monkeypatch,capsys):
+def journey(env,monkeypatch,capsys,request):
+    auto=getattr(request,'param',False)
     registry,pilots,request,api,chat,_=setup(env,monkeypatch)
     goal=request.pop("purpose")
+    if auto:goal="Correct src/math.py square, keep tests unchanged."
     profile_path=pilots.parent/"project.json"
     rt.write_new(profile_path,request)
     cls=a.ex.GhApi
@@ -32,7 +34,16 @@ def journey(env,monkeypatch,capsys):
         return NS(returncode=0,stdout=json.dumps(api(method,args[2],body)))
     monkeypatch.setattr(cls,"__init__",lambda self,repo,**kw:original(self,repo,run=kw.get("run",run)))
     monkeypatch.setattr(a.ex.time,"sleep",lambda _:None)
-    model=ModelFixture()
+    if auto:
+        from test_ajc01_quality_revision import QualityTransport
+        from test_project_discovery import DiscoveryRead
+        from codexia_manual_agent.standalone_host import project_discovery as d, adaptive_development_ports as ap
+        reader=DiscoveryRead(api)
+        monkeypatch.setattr(d,'GhDiscovery',lambda repo:reader)
+        orig=ap.GhApi.__init__
+        monkeypatch.setattr(ap.GhApi,'__init__',lambda self,repo,**kw:orig(self,repo,run=kw.get('run',run)))
+        model=QualityTransport(api,'adequate')
+    else:model=ModelFixture()
     model.anchors={}
     latest_text={}
     sends=[]
@@ -68,8 +79,8 @@ def journey(env,monkeypatch,capsys):
             if answer=="START":api.allow_effects=True
             return answer
         monkeypatch.setattr("builtins.input",confirm)
-        code=cli.main(["runtime","delegate","--registry",str(registry),
-                       "--profile",str(profile_path),goal,*extra])
+        source=["--repository","example/project","--auth-file",request["transport"]["auth_file"]] if auto else ["--profile",str(profile_path)]
+        code=cli.main(["runtime","delegate","--registry",str(registry),*source,goal,*extra])
         out=capsys.readouterr()
         return code,out
     return NS(execute=execute,registry=registry,pilots=pilots,profile=profile_path,
@@ -152,3 +163,20 @@ def test_completed_work_with_unclosed_slice_reports_recovery(journey):
     assert observed["state"]=="completed" and observed["completion_id"]==result["completion_id"]
     assert observed["stop_reason"]=="slice_recovery_required"
     assert (len(x.chat.sends),len(x.sends),len(x.api.writes),len(x.confirmations))==before
+
+
+@pytest.mark.parametrize("journey",[True],indirect=True)
+def test_repository_goal_without_profile_completes_and_reuses_discovery(journey):
+    x=journey
+    x.profile.unlink()
+    code,out=x.execute()
+    assert code==0,out.err
+    result=json.loads(out.out)
+    assert result["state"]=="completed" and result["completion_id"]
+    assert len(x.chat.sends)==2 and len(x.sends)==4 and len(x.api.writes)==5
+    assert len(x.confirmations)==1
+    before=len(x.api.calls)
+    code,out=x.execute()
+    assert code==0,out.err
+    assert json.loads(out.out)==result
+    assert len(x.api.calls)==before and len(x.confirmations)==1
