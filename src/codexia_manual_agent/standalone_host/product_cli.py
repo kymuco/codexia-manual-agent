@@ -25,6 +25,7 @@ def add_parser(subparsers):
     p=command('init');p.add_argument('--pilots',type=Path,required=True)
     p=command('plan');p.add_argument('--request',type=Path,required=True);p.add_argument('--plan',type=Path,required=True)
     p=command('prepare');p.add_argument('--request',type=Path,required=True,help='Native request without chats');p.add_argument('--plan',type=Path,required=True,help='New plan path; reuse it to recover an interrupted preparation')
+    p=command('delegate');p.add_argument('--profile',type=Path,required=True,help='Reusable project scope without purpose or chats');p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
     p=command('submit');p.add_argument('--plan',type=Path,required=True);p.add_argument('--plan-sha256',required=True)
     p=command('register',session=True);p.add_argument('--root',type=Path,required=True)
     command('list');command('status',work=True);command('timeline',work=True)
@@ -50,6 +51,11 @@ def dispatch(x,service):
     action=x.runtime_action
     if action=='catalog':return a.catalog()
     if action=='init':return dict(registry=str(r.init(x.registry,x.pilots)))
+    if action=='delegate':
+        from codexia_manual_agent.standalone_host.effortless_delegation import delegate
+        return delegate(x.registry,rt.read_json(x.profile),x.goal,service=service,
+                        approve=lambda:confirm('START'),attempt=x.attempt,
+                        progress=lambda msg:print(msg,file=sys.stderr,flush=True))
     if action=='prepare':
         from codexia_manual_agent.standalone_host import chat_provisioning as cp
         request=rt.read_json(x.request)
@@ -106,7 +112,7 @@ def run(args):
         return 0
     except (j.Blocked,rt.DriverStop) as exc:
         print('codexia runtime: '+str(exc),file=sys.stderr)
-        if args.runtime_action=='prepare':
+        if args.runtime_action in ('prepare','delegate'):
             if str(exc)=='BOOTSTRAP_OUTCOME_UNKNOWN':
                 print('A chat may have been created without a returned identity. No automatic resend. Preserve this preparation for inspection.',file=sys.stderr)
             elif str(exc)=='UNIFIED_CHILD_STOPPED_NO_REPLAY':
