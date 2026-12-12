@@ -36,7 +36,11 @@ def normalize(request,*,allow_supervisor=False,parse_chat=chat_id):
         return dict(request,chats=chats,transport={'auth_file':str(reg.safe_path(t['auth_file']))})
     j.require(type(request) is dict and request.get('schema')==REQUEST and request.get('pack') in ('reviewed-draft','adaptive-development'),'ADMISSION_REQUEST_FIELDS')
     is_adaptive=request['pack']=='adaptive-development'
-    j.require(set(request)==(FIELDS|{'repair_steps'} if is_adaptive else FIELDS),'ADMISSION_REQUEST_FIELDS')
+    fields=FIELDS|{'repair_steps'} if is_adaptive else FIELDS
+    if is_adaptive and 'quality_revision' in request:
+        j.require(request['quality_revision'] is True,'ADMISSION_QUALITY_REVISION')
+        fields=fields|{'quality_revision'}
+    j.require(set(request)==fields,'ADMISSION_REQUEST_FIELDS')
     prep.text(request['purpose'],1600)
     name=request['repository'];j.require(type(name) is str and re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+',name) and '..' not in name,'ADMISSION_REPO')
     paths=request['paths'];edits=request['edit_paths']
@@ -62,6 +66,7 @@ def catalog(*,include_legacy=False):
     if not include_legacy:
         result['admission'][0]['cognition_modes']=[unified.MODE]
         result['existing_sessions_only']=[]
+        result['admission'][1]['optional_contracts']={'quality_revision':{'version':'2.1.0','request_value':True}}
     return result
 
 
@@ -97,7 +102,7 @@ def pin(request,api):
     # Check again after reading the exact snapshot and workflow bytes.
     ex.Port(git,execution,lambda method,endpoint,body:get(endpoint[len(prefix):]) if method=='GET' and body is None and endpoint.startswith(prefix) else j.require(False,'ADMISSION_GET_ONLY')).check_base(lambda:None)
     if request['pack']=='adaptive-development':
-        profile=adaptive.p.Profile.create(request['purpose'],profile.basis,execution,repair_steps=tuple(tuple(x) for x in request['repair_steps']),max_rounds=request['max_rounds'])
+        profile=adaptive.p.Profile.create(request['purpose'],profile.basis,execution,repair_steps=tuple(tuple(x) for x in request['repair_steps']),max_rounds=request['max_rounds'],quality_revision=request.get('quality_revision',False))
     return profile,workflow
 
 

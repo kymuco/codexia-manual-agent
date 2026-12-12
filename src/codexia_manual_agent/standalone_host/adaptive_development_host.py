@@ -6,7 +6,10 @@ import json
 import time
 from codexia_manual_agent.capability_core import CapabilityNeedState,project_capability_needs
 from codexia_manual_agent.pack_core import project_workflow_pack_binding
-from codexia_manual_agent.role_core import project_role_runs
+from codexia_manual_agent.role_core import RoleRunState,project_role_runs
+from codexia_manual_agent.evidence_core import project_evidence_refs
+from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
+from codexia_manual_agent.standalone_host import adaptive_quality_judgment as quality
 from codexia_manual_agent.work_core import SqliteWorkStore,WorkState
 from codexia_manual_agent.workflow_core import project_workflow_runs
 from codexia_manual_agent.standalone_host import native_scope as native, program_authority as j, reviewed_projection as old
@@ -50,6 +53,26 @@ class Host(ReviewedWorkHost):
         journal=j.Journal(cls.ledger_path(store,wid),config,approval=approved_digest)
         return cls(store,provider,wid,journal,scope=scope,effect_mode=effect_mode,**kw)
     def revoke(self):return self.journal.stop('DEVELOPMENT_REVOKED')
+    def drive(self,*,max_steps):
+        out=super().drive(max_steps=max_steps)
+        if not self.provider.profile.quality_revision:return out
+        snap,ev=self.view()
+        if snap.state is not WorkState.ACTIVE or project_durable_work_yield(self.wid,store=self.store).kind.value!='none':return out
+        roles=project_role_runs(ev);caps=project_capability_needs(ev)
+        # Do not manufacture a settled stop while an effect or evidence is unresolved.
+        if any(r.state is not RoleRunState.COMPLETED for r in roles) or any(n.state is not CapabilityNeedState.SUCCEEDED for n in caps):return out
+        if project_evidence_refs(ev)!=tuple(p.dynamic.evidence(n) for n in caps):return out
+        next_,_,_,_=self.semantic_frontier(ev)
+        if next_['kind']!='blocked':return out
+        rows=self.journal.events();reason=next_['reason'];j.require(reason in quality.BLOCKERS,'QUALITY_BLOCKER_UNKNOWN')
+        intents={x['data']['key'] for x in rows if x['kind']=='intent'}
+        receipts={x['data']['key'] for x in rows if x['kind']=='receipt'}
+        if intents!=receipts:return out
+        if rows[-1]['kind']=='stop':
+            if rows[-1]['data']['reason']!=reason:return out
+        elif self.live():self.journal.stop(reason)
+        else:return out
+        return dict(out,reason='operational_blocked',blocker=reason)
     def execute_capability(self,need,params,ev,guard,checkpoint):
         profile=self.provider.profile
         if need.binding==p.ACTION:obs=p.observation(profile,params)

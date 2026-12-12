@@ -7,7 +7,7 @@ import time
 from codexia_manual_agent.role_core import project_role_runs, project_cognition_handoffs, RoleRunState
 from codexia_manual_agent.capability_core import project_capability_needs, project_capability_handoffs, CapabilityNeedState
 from codexia_manual_agent.workflow_orchestration import project_durable_work_yield
-from codexia_manual_agent.standalone_host import program_authority as j
+from codexia_manual_agent.standalone_host import program_authority as j, adaptive_quality_judgment as quality
 from codexia_manual_agent.standalone_host.local_storage import read_json
 from codexia_manual_agent.standalone_host.registry_storage import safe_path, identity, ReadStore, ReadJournal
 
@@ -36,12 +36,15 @@ def inspect(root,*,load_session,project_results,timeline=False):
     if path.exists() or path.is_symlink():
         ledger=ReadJournal(path,s['config']);rows=ledger.events();keys=lambda kind:{x['data']['key'] for x in rows if x['kind']==kind};cps=keys('checkpoint')
         out.update(grant_admitted=True,revoked=rows[-1]['kind']=='stop',usage=ledger._usage(rows),pending_intents=sorted(keys('intent')-keys('receipt')),pending_post_intents=sorted(k for k in cps if ('/write/' in k or (kind=='reviewed-research' and '/dispatch/' in k)) and k.endswith('/intent') and k.removesuffix('/intent')+'/receipt' not in cps))
+        if kind=='adaptive-development' and s['profile'].get('quality_revision') is True and out['revoked'] and rows[-1]['data']['reason'] in quality.BLOCKERS:
+            out['operational_blocker']=rows[-1]['data']['reason']
     # No readiness assertion from a partial observation. Unresolved handoffs may
     # have receipts, or may be genuinely unknown: the native host reconciles.
     if out['pending_intents'] or out['pending_post_intents'] or pending_roles or pending_caps:phase='recovery_required'
     elif front.kind.value=='completion':phase='completed'
     elif front.kind.value=='attention':phase='attention'
     elif snap.state.value!='active':phase='terminal'
+    elif 'operational_blocker' in out:phase='operational_blocked'
     elif out['revoked'] or out['expired']:phase='authority_inactive'
     elif not out['grant_admitted']:phase='approval_required'
     else:phase='active_observed'
