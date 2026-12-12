@@ -320,3 +320,48 @@ def test_known_stop_allows_new_project_direction(env,monkeypatch):
     with pytest.raises(j.Blocked,match="SEMANTIC_NO_SUPPORTED_TASK"):
         run()
     assert len(chat.sends)==4 and not api.writes
+
+
+def test_saved_project_result_is_reconciled_for_next_goal(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import project_cognition as pc
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    settle=pc.settle
+    def interrupted(*args,**kwargs):
+        raise RuntimeError("local result saved before project settlement")
+    monkeypatch.setattr(pc,"settle",interrupted)
+    with pytest.raises(RuntimeError,match="local result saved"):
+        run()
+    assert len(chat.sends)==2 and len(chat.payloads)==1
+    monkeypatch.setattr(pc,"settle",settle)
+    result=run("Improve maintainability.")
+    assert result["evidence"]["semantic"]["project_context_reused"] is True
+    assert len(chat.sends)==4 and len(chat.payloads)==1
+    assert run()["goal"]=="Improve the reliability of the project."
+    assert len(chat.sends)==4 and not api.writes
+
+
+@pytest.mark.parametrize("schema,chat_count",[
+    ("codexia.semantic-discovery.v2",2),
+    ("codexia.semantic-discovery.v3",1),
+])
+def test_old_native_discovery_retains_its_contract(env,monkeypatch,schema,chat_count):
+    from codexia_manual_agent.standalone_host import (
+        semantic_discovery as sd, chat_provisioning as cp, local_storage as rt,
+    )
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    registry,_=r.base(registry)
+    request=env[2]
+    settings=u.settings(request["transport"]["auth_file"])
+    identity=dict(registry=str(registry),repository=request["repository"],
+                  goal="Improve the reliability of the project.",
+                  auth_file=settings["auth_file"],attempt="default")
+    root=sd._location(registry,identity)
+    cp._folder(root.parent);cp._folder(root)
+    job=u.seal(dict(schema=schema,identity=identity,settings=settings))
+    rt.write_new(root/"job.json",job)
+    result=run()
+    assert len(chat.payloads)==chat_count and len(chat.sends)==2
+    assert all(chat.media)
+    assert "project_context_reused" not in result["evidence"]["semantic"]
+    assert u.read_sealed(root/"job.json")==job
+    assert run()==result and len(chat.sends)==2
