@@ -44,3 +44,17 @@ P5 Continuous Delegated Activity — concurrent, long-lived responsibilities.
 This order supersedes earlier UX-02-first sequencing. Existing accepted
 runtime and AJC-01 remain the foundation. Each increment must improve an
 actual user journey, preserve evidence, and be tested before acceptance.
+
+## Native ChatGPT capabilities
+
+Use the actual capabilities of the configured cognition environment rather than
+reimplementing a reduced text-only assistant. CWA is the transport to a workspace
+which may support attachments, analysis, search, research and artifact creation.
+Allow useful read-only native tools within the delegated data and effect scope.
+Capability availability is observed, not assumed; a chat response is not proof
+of a tool result. Keep model reasoning and independent verified evidence distinct.
+Preserve the distinction between durable Work/project continuity and a particular
+chat. Prefer native file/image context when it increases useful understanding.
+Do not add approval prompts merely for routine read-only research within the
+original delegation. Protect credentials and unrelated private data; no arbitrary
+model-chosen file uploads or silent widening of effects.

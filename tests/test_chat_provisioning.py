@@ -33,6 +33,7 @@ class ChatFixture:
         items=kw.get("media") or []
         self.media.append(copy.deepcopy(items))
         if items:
+            msg["content"]["content_type"]="text"
             import mimetypes
             msg["metadata"]=dict(attachments=[dict(id="file-"+str(uuid4()),name=name,size=len(data),mimeType=mimetypes.guess_type(name)[0]) for data,name in items])
         on_dispatch_identity(ident)

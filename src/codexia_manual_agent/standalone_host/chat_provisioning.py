@@ -9,6 +9,7 @@ from pathlib import Path
 
 from codexia_manual_agent.standalone_host import (
     cwa_transport as u, local_storage as rt, product_admission as a,
+    native_context_media as nm,
     product_registry as r, program_authority as j,
 )
 from codexia_manual_agent.standalone_host.registry_storage import identity
@@ -104,11 +105,25 @@ def _read_receipt(path, intent, job, lane):
     return _read_turn_receipt(path,intent,lambda text: text.strip()==_marker(job["request"],lane))
 
 
+def _media_ack(path,intent):
+    row=u.read_sealed(path/"media-prepared.json")
+    j.require(set(row)=={"intent_sha256","dispatch_sha256","refs","sha256"}
+              and row["intent_sha256"]==intent["sha256"]
+              and row["dispatch_sha256"]==u.read_sealed(path/"dispatch.json")["sha256"],
+              "MEDIA_PREPARED_CHANGED")
+    nm.validate_refs(row["refs"],intent["media_manifest"])
+    return row
+
+
 def _read_turn_receipt(path,intent,accept):
     dispatch = _read_dispatch(path, intent)
     observed = _read_observed(path, intent, dispatch)
     row = u.read_sealed(path / "receipt.json")
-    j.require(set(row) == {"intent_sha256", "observed_sha256", "anchor", "text", "sha256"}
+    fields={"intent_sha256", "observed_sha256", "anchor", "text", "sha256"}
+    if "media_manifest" in intent:
+        fields.add("media_prepared_sha256")
+        j.require(row.get("media_prepared_sha256")==_media_ack(path,intent)["sha256"],"MEDIA_RECEIPT_CHANGED")
+    j.require(set(row) == fields
               and row["intent_sha256"] == intent["sha256"]
               and row["observed_sha256"] == observed["sha256"]
               and type(row["text"]) is str and accept(row["text"])
@@ -151,11 +166,17 @@ def _canonical_turn_receipt(client, canonical, prompt, accept, path, intent, obs
                 users.append(msg)
         current = node.get("parent")
     j.require(len(users) == 1 and users[0]["id"] == uid, "BOOTSTRAP_NOT_NEW_CHAT")
-    j.require(users[0].get("content", {}).get("parts") == [prompt],
-              "BOOTSTRAP_PROMPT_CHANGED")
+    if "media_manifest" in intent:
+        ack=_media_ack(path,intent)
+        j.require(nm.project(users[0],prompt,intent["media_manifest"])==ack["refs"],"MEDIA_READBACK_CHANGED")
+    else:
+        j.require(users[0].get("content", {}).get("parts") == [prompt],
+                  "BOOTSTRAP_PROMPT_CHANGED")
     anchor = dict(conversation_id=cid, parent_message_id=mid, response_sha256=j.sha(text))
-    row = u.seal(dict(intent_sha256=intent["sha256"], observed_sha256=observed["sha256"],
-                      anchor=anchor, text=text))
+    body=dict(intent_sha256=intent["sha256"], observed_sha256=observed["sha256"],
+              anchor=anchor, text=text)
+    if "media_manifest" in intent:body["media_prepared_sha256"]=ack["sha256"]
+    row=u.seal(body)
     rt.write_new(path / "receipt.json", row)
     return _read_turn_receipt(path,intent,accept)
 
@@ -171,8 +192,10 @@ def bootstrap(root, lane, *, client_for=None, canonical=None):
                        client_for=client_for,canonical=canonical)
 
 
-def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=None):
+def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=None,media=None):
     """Common durable first-turn mechanism for trusted preparation contracts."""
+    expected=nm.manifest(media) if media is not None else None
+    j.require(expected==intent.get("media_manifest"),"MEDIA_INTENT_CHANGED")
     with rt.owner(path):
         j.require(u.read_sealed(path/"intent.json")==intent,"BOOTSTRAP_INTENT_CHANGED")
         if _exists(path/"receipt.json"):
@@ -188,7 +211,7 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
             observed = _read_observed(path,intent,dispatch)
             return _canonical_turn_receipt(client_for(settings,timeout=30),canonical,
                                            prompt,accept,path,intent,observed)
-        j.require(not any(_exists(path/k) for k in ("dispatch.json","observed.json")),
+        j.require(not any(_exists(path/k) for k in ("dispatch.json","observed.json","media-prepared.json")),
                   "BOOTSTRAP_CLAIM_MISSING")
         client = client_for(settings,timeout=120)
         rt.write_new(path/"claimed.json",u.seal(dict(intent_sha256=intent["sha256"])))
@@ -200,11 +223,16 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
             nonlocal prepared
             if event.get("type") == "request_payload_prepared":
                 j.require(not prepared,"BOOTSTRAP_DUPLICATE_PREPARE")
-                u.check_prepared(event,_read_dispatch(path,intent),prompt)
+                dispatch=_read_dispatch(path,intent)
+                if media is None:u.check_prepared(event,dispatch,prompt)
+                else:
+                    refs=nm.prepared(event,dispatch,prompt,expected)
+                    rt.write_new(path/"media-prepared.json",u.seal(dict(intent_sha256=intent["sha256"],
+                                 dispatch_sha256=u.read_sealed(path/"dispatch.json")["sha256"],refs=refs)))
                 prepared = True
         response = client.send(prompt,model="gpt-6-instant",temporary=False,conversation=None,
                                on_dispatch_identity=on_dispatch,on_event=on_event,
-                               verify_final_text=False)
+                               verify_final_text=False,**({"media":media} if media is not None else {}))
         j.require(prepared,"BOOTSTRAP_PREPARE_MISSING")
         dispatch = _read_dispatch(path,intent)
         # Record returned identifiers BEFORE the independent canonical GET.
