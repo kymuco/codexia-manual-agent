@@ -13,7 +13,8 @@ A project lock serializes research. A durable pending reservation remains
 after process failure and prevents another goal from taking the chat. A
 successful result or valid explicit stop settles the reservation. Repeating
 the same settled goal returns its saved outcome without model sends. A
-persisted result before settlement is reconciled locally. Unknown effects,
+persisted result before settlement is reconciled locally, including when the
+next goal arrives; the owner need not resubmit the previous goal. Unknown effects,
 invalid responses and changed conversation anchors are not replaced silently.
 Older v1/v2/v3 jobs retain original semantics; no historical chat adoption.
 

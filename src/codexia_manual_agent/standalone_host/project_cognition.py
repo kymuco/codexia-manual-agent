@@ -132,7 +132,19 @@ def reserve(path,job,repository_id):
         claim,settled=matches[0]
         j.require(settled is None and claim["identity"]==ident,"PROJECT_RESEARCH_ALREADY_SETTLED")
         return claim
-    j.require(not records or records[-1][1] is not None,"PROJECT_RESEARCH_PENDING")
+    if records and records[-1][1] is None:
+        # The previous process may have stopped after persisting its result
+        # but before releasing project ownership. Reconcile exact local
+        # evidence, never re-send, refresh, or abandon the earlier turn.
+        prior=records[-1][0]
+        prior_root=r.safe_path(_job_root(prior["identity"]))
+        has_result=cp._exists(prior_root/"result.json")
+        has_stop=cp._exists(prior_root/"stop.json")
+        j.require(has_result or has_stop,"PROJECT_RESEARCH_PENDING")
+        j.require(not (has_result and has_stop),"PROJECT_RESEARCH_OUTCOME_CHANGED")
+        value=_settlement(prior,"result" if has_result else "stop")
+        rt.write_new(path/f"{prior['sequence']:012d}.settled.json",value)
+        project,records,previous,last=_history(path,job)
     sequence=len(records)+1
     claim=u.seal(dict(project_sha256=project["sha256"],sequence=sequence,identity=ident,
                       job_sha256=job["sha256"],previous=previous,prior_settlement=last))
