@@ -75,12 +75,14 @@ class GhApi:
     """
     def __init__(self,repository,*,run=subprocess.run):
         check(type(repository) is str and re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+',repository) and '..' not in repository,'REPO');self.prefix='repos/'+repository;self.run=run
+    def validate_post(self,suffix,body):
+        validate_post(suffix,body)
     def __call__(self,method,path,body=None):
         check(path.startswith(self.prefix+'/') or path==self.prefix,'API_REPO_SCOPE')
         suffix=path[len(self.prefix):]
         allowed_read=(suffix=='' or re.fullmatch(r'/git/(commits|blobs)/[0-9a-f]{40}',suffix) or re.fullmatch(r'/git/trees/[0-9a-f]{40}\?recursive=1',suffix) or re.fullmatch(r'/git/matching-refs/heads/(main|codexia/dw92b/[0-9a-f-]{36})',suffix) or re.fullmatch(r'/pulls/[0-9]+',suffix) or re.fullmatch(r'/actions/workflows/[0-9]+(?:/runs\?event=pull_request&head_sha=[0-9a-f]{40}&per_page=100)?',suffix) or re.fullmatch(r'/actions/runs/[0-9]+/jobs\?per_page=100',suffix))
         check((method=='GET' and body is None and allowed_read) or (method=='POST' and type(body) is dict and suffix in ('/git/blobs','/git/trees','/git/commits','/git/refs','/pulls')),'API_METHOD_SCOPE')
-        if method=='POST':validate_post(suffix,body)
+        if method=='POST':self.validate_post(suffix,body)
         args=['gh','api',path,'--hostname','github.com','--method',method];kw={}
         if method=='POST':args+=['--input','-'];kw['input']=j.canonical(body)
         try:r=self.run(args,capture_output=True,encoding='utf-8',timeout=60,check=False,**kw)
