@@ -179,9 +179,8 @@ def _ci(get,repo_id,rows):
     return choices[0]
 
 
-def discover(repository,goal,auth_file,*,read):
-    repository=_repo(repository);p.text(goal,1600)
-    auth=u.settings(auth_file);u.check_settings(auth)
+def repository_basis(repository,read):
+    repository=_repo(repository)
     prefix="repos/"+repository
     def get(suffix):return read(prefix+suffix)
     repo=get("")
@@ -193,15 +192,26 @@ def discover(repository,goal,auth_file,*,read):
     j.require(len(main)==1 and main[0]["object"]["type"]=="commit","DISCOVERY_MAIN")
     head=main[0]["object"]["sha"]
     rows=_tree(get,head)
+    return repo,head,rows
+
+
+def discover(repository,goal,auth_file,*,read):
+    repository=_repo(repository);p.text(goal,1600)
+    auth=u.settings(auth_file);u.check_settings(auth)
+    repo,head,rows=repository_basis(repository,read)
     target,tests=_select(rows,goal)
-    ci=_ci(get,repo["id"],rows)
+    ci=_ci(lambda suffix:read("repos/"+repository+suffix),repo["id"],rows)
+    return profile_result(repository,goal,auth,repo,head,target,tests,ci,read)
+
+
+def profile_result(repository,goal,auth,repo,head,target,tests,ci,read,*,criteria=None):
     actor=read("user")["login"]
     profile=dict(schema=a.REQUEST,pack="adaptive-development",repository=repository,
                  paths=[target,*tests],edit_paths=[target],max_rounds=2,quality_revision=True,
                  repair_steps=ci["repair_steps"],transport=dict(auth_file=auth["auth_file"]),
                  execution=dict(workflow_id=ci["workflow_id"],actor=actor,
                                 jobs=ci["jobs"],base_ref="main",polls=40,
-                                criteria=["Satisfy the delegated goal.",
+                                criteria=criteria or ["Satisfy the delegated goal.",
                                           "Preserve independent tests and CI.",
                                           "Preserve existing behavior outside the requested change."]))
     request=cp.request_for_admission(dict(profile,purpose=goal))
@@ -234,7 +244,14 @@ def delegate_repository(registry,repository,goal,auth_file,*,service,approve,
     with rt.owner(job):
         if not cp._exists(path):
             progress("Inspecting repository and previous CI evidence...")
-            result=discover(repository,goal,auth["auth_file"],read=GhDiscovery(repository))
+            reader=GhDiscovery(repository)
+            try:
+                result=discover(repository,goal,auth["auth_file"],read=reader)
+            except j.Blocked as exc:
+                if str(exc)!="DISCOVERY_TARGET_UNCLEAR":raise
+                from codexia_manual_agent.standalone_host import semantic_discovery as semantic
+                result=semantic.discover(registry,repository,goal,auth["auth_file"],attempt=attempt,
+                                         read=reader,launch=service.launch,progress=progress)
             rt.write_new(path,u.seal(dict(identity=identity,result=result)))
         saved=u.read_sealed(r.safe_path(path))
         j.require(set(saved)=={"identity","result","sha256"} and saved["identity"]==identity,
@@ -248,5 +265,15 @@ def delegate_repository(registry,repository,goal,auth_file,*,service,approve,
                   "DISCOVERY_RECORD_CHANGED")
         progress("Selected source: "+j.canonical(profile["edit_paths"]))
         progress("Observed historical successful CI run: "+str(evidence["run_id"]))
-        return ed.delegate(registry,profile,goal,service=service,approve=approve,
-                           progress=progress,attempt=attempt,expected_basis=result["basis_sha256"])
+        purpose=result.get("purpose",goal)
+        if "purpose" in result:
+            j.require(result.get("goal")==goal and type(evidence.get("semantic")) is dict,
+                      "DISCOVERY_RECORD_CHANGED")
+            progress("Original direction: "+j.canonical(goal))
+            progress("Proposed first improvement: "+j.canonical(purpose))
+            progress("Why: "+j.canonical(evidence["semantic"]["reason"]))
+        outcome=ed.delegate(registry,profile,purpose,service=service,approve=approve,
+                            progress=progress,attempt=attempt,expected_basis=result["basis_sha256"])
+        if "purpose" in result:
+            outcome=dict(outcome,delegated_goal=goal,selected_task=purpose,scope="first_increment")
+        return outcome

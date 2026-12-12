@@ -132,8 +132,14 @@ def run(args):
                 print('The existing Work was saved but registration is incomplete. Inspect that session before proceeding; no replacement was created.',file=sys.stderr)
             elif str(exc)=='DELEGATE_ARM_INTERRUPTED':
                 print('The prior start was interrupted. Inspect host status; no new authority was granted.',file=sys.stderr)
+            elif str(exc)=='SEMANTIC_OUTCOME_UNKNOWN':
+                print('Project discovery was interrupted before a conversation identity was saved. No automatic resend.',file=sys.stderr)
+            elif str(exc) in ('SEMANTIC_NO_SUPPORTED_TASK','SEMANTIC_NO_BOUNDED_CANDIDATES'):
+                print('No supported first improvement was established within the current development capabilities. No Work was started.',file=sys.stderr)
+            elif str(exc).startswith('SEMANTIC_'):
+                print('Project discovery could not establish a verified preparation record. No replacement Work was created.',file=sys.stderr)
             elif str(exc)=='DISCOVERY_TARGET_UNCLEAR':
-                print('This version needs one identifiable Python module or path in the goal. Broader autonomous project exploration is not available yet.',file=sys.stderr)
+                print('No identifiable supported target was selected.',file=sys.stderr)
             elif str(exc)=='DISCOVERY_TEST_CONTEXT_MISSING':
                 print('No matching independent test file was identified. Use an explicit reviewed project profile instead.',file=sys.stderr)
             elif str(exc)=='DISCOVERY_CI_UNPROVEN':

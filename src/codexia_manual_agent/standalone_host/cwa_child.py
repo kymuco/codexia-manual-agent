@@ -46,7 +46,11 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__);sub=parser.add_subparsers(dest='action',required=True)
     add_child_parsers(sub)
     p=sub.add_parser('bootstrap');p.add_argument('--root',type=Path,required=True);p.add_argument('--lane',choices=('worker','controller'),required=True)
+    p=sub.add_parser('semantic');p.add_argument('--root',type=Path,required=True)
     a=parser.parse_args(argv)
+    if a.action=='semantic':
+        from codexia_manual_agent.standalone_host.semantic_discovery import child
+        child(a.root);return
     if a.action=='bootstrap':
         from codexia_manual_agent.standalone_host.chat_provisioning import bootstrap
         bootstrap(a.root,a.lane);return

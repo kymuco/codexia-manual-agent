@@ -101,13 +101,17 @@ def _read_observed(path, intent, dispatch):
 
 
 def _read_receipt(path, intent, job, lane):
+    return _read_turn_receipt(path,intent,lambda text: text.strip()==_marker(job["request"],lane))
+
+
+def _read_turn_receipt(path,intent,accept):
     dispatch = _read_dispatch(path, intent)
     observed = _read_observed(path, intent, dispatch)
     row = u.read_sealed(path / "receipt.json")
     j.require(set(row) == {"intent_sha256", "observed_sha256", "anchor", "text", "sha256"}
               and row["intent_sha256"] == intent["sha256"]
               and row["observed_sha256"] == observed["sha256"]
-              and type(row["text"]) is str and row["text"].strip() == _marker(job["request"], lane)
+              and type(row["text"]) is str and accept(row["text"])
               and row["anchor"] == dict(conversation_id=observed["conversation_id"],
                                         parent_message_id=observed["assistant_message_id"],
                                         response_sha256=j.sha(row["text"])),
@@ -119,14 +123,13 @@ def _exists(path):
     return path.exists() or path.is_symlink()
 
 
-def _canonical_receipt(client, canonical, job, lane, path, intent, observed):
+def _canonical_turn_receipt(client, canonical, prompt, accept, path, intent, observed):
     cid, uid, mid = (observed[k] for k in ("conversation_id", "user_message_id", "assistant_message_id"))
     payload = client._get_conversation_payload(cid)
     j.require(type(payload) is dict and all(payload.get(k) in (None,cid)
               for k in ("conversation_id","id")), "BOOTSTRAP_CONVERSATION_CHANGED")
     text = canonical(payload, conversation_id=cid, user_id=uid, message_id=mid)
-    j.require(type(text) is str and len(text.encode("utf-8")) <= 1024
-              and text.strip() == _marker(job["request"], lane), "BOOTSTRAP_READY_MISMATCH")
+    j.require(type(text) is str and accept(text), "BOOTSTRAP_READY_MISMATCH")
     # Confirm the actual user prompt and a fresh branch. CWA already checks
     # exact current assistant/user and finality. A new chat's structural root
     # may not expose the transient request parent as a message.
@@ -148,13 +151,13 @@ def _canonical_receipt(client, canonical, job, lane, path, intent, observed):
                 users.append(msg)
         current = node.get("parent")
     j.require(len(users) == 1 and users[0]["id"] == uid, "BOOTSTRAP_NOT_NEW_CHAT")
-    j.require(users[0].get("content", {}).get("parts") == [_prompt(job,lane)],
+    j.require(users[0].get("content", {}).get("parts") == [prompt],
               "BOOTSTRAP_PROMPT_CHANGED")
     anchor = dict(conversation_id=cid, parent_message_id=mid, response_sha256=j.sha(text))
     row = u.seal(dict(intent_sha256=intent["sha256"], observed_sha256=observed["sha256"],
                       anchor=anchor, text=text))
     rt.write_new(path / "receipt.json", row)
-    return _read_receipt(path,intent,job,lane)
+    return _read_turn_receipt(path,intent,accept)
 
 
 def bootstrap(root, lane, *, client_for=None, canonical=None):
@@ -163,9 +166,17 @@ def bootstrap(root, lane, *, client_for=None, canonical=None):
     intent = _intent(job,lane)
     path = r.safe_path(Path(root)/lane)
     j.require(u.read_sealed(path/"intent.json") == intent, "BOOTSTRAP_INTENT_CHANGED")
+    return _fresh_turn(path,intent,job["settings"],_prompt(job,lane),
+                       lambda text: len(text.encode("utf-8"))<=1024 and text.strip()==_marker(job["request"],lane),
+                       client_for=client_for,canonical=canonical)
+
+
+def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=None):
+    """Common durable first-turn mechanism for trusted preparation contracts."""
     with rt.owner(path):
+        j.require(u.read_sealed(path/"intent.json")==intent,"BOOTSTRAP_INTENT_CHANGED")
         if _exists(path/"receipt.json"):
-            return _read_receipt(path,intent,job,lane)
+            return _read_turn_receipt(path,intent,accept)
         client_for = u.client_for if client_for is None else client_for
         if canonical is None:
             from chatgpt_web_adapter.response_integrity import canonical_turn_text as canonical
@@ -175,13 +186,12 @@ def bootstrap(root, lane, *, client_for=None, canonical=None):
             j.require(_exists(path/"observed.json"), "BOOTSTRAP_OUTCOME_UNKNOWN")
             dispatch = _read_dispatch(path,intent)
             observed = _read_observed(path,intent,dispatch)
-            return _canonical_receipt(client_for(job["settings"],timeout=30),canonical,
-                                      job,lane,path,intent,observed)
+            return _canonical_turn_receipt(client_for(settings,timeout=30),canonical,
+                                           prompt,accept,path,intent,observed)
         j.require(not any(_exists(path/k) for k in ("dispatch.json","observed.json")),
                   "BOOTSTRAP_CLAIM_MISSING")
-        client = client_for(job["settings"],timeout=120)
+        client = client_for(settings,timeout=120)
         rt.write_new(path/"claimed.json",u.seal(dict(intent_sha256=intent["sha256"])))
-        prompt = _prompt(job,lane)
         prepared = False
         def on_dispatch(value):
             value = _dispatch(value)
@@ -209,8 +219,8 @@ def bootstrap(root, lane, *, client_for=None, canonical=None):
                   and dispatch["conversation_id"] in (None,row["conversation_id"]),
                   "BOOTSTRAP_RESPONSE_CHANGED")
         rt.write_new(path/"observed.json",row)
-        return _canonical_receipt(client,canonical,job,lane,path,intent,
-                                  _read_observed(path,intent,dispatch))
+        return _canonical_turn_receipt(client,canonical,prompt,accept,path,intent,
+                                       _read_observed(path,intent,dispatch))
 
 
 def prepare(registry, request, plan_path, *, api, latest, launch, progress=lambda _:None, expected_basis=None):
