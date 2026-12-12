@@ -451,3 +451,24 @@ def test_research_limit_settles_without_false_completion(env,monkeypatch):
     result=run("Improve maintainability.")
     assert result["evidence"]["semantic"]["project_context_reused"]
     assert len(chat.sends)==7 and len(chat.payloads)==1
+
+
+@pytest.mark.parametrize("path,excerpt,reason",[
+    ("src/helper.py","invented","SEMANTIC_EDIT_EXCERPT"),
+    ("tests/test_math.py","assert True","SEMANTIC_EDIT_SCOPE"),
+    ("src/math.py","return x","SEMANTIC_EDIT_SCOPE"),
+    ("unknown.py","return 2","SEMANTIC_EDIT_SCOPE"),
+])
+def test_additional_edit_requires_read_source_and_exact_excerpt(env,monkeypatch,path,excerpt,reason):
+    run,chat,api,registry,pilots=setup_semantic(env,monkeypatch)
+    add_dependency(api);request_more(chat)
+    original=chat.response_text
+    def answer(prompt):
+        v=json.loads(original(prompt))
+        if v["decision"]=="propose":
+            v["additional_edits"]=[dict(path=path,excerpt=excerpt,reason="Needed for the same goal.")]
+        return j.canonical(v)
+    chat.response_text=answer
+    with pytest.raises(j.Blocked,match=reason):
+        run()
+    assert len(chat.sends)==3 and not api.writes and not r.ids(registry)

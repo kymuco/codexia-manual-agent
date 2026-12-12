@@ -24,10 +24,29 @@ def journey(env,monkeypatch,capsys,request):
     registry,pilots,request,api,chat,_=setup(env,monkeypatch)
     goal=request.pop("purpose")
     if auto:goal="Correct src/math.py square, keep tests unchanged."
-    if auto=="semantic":
+    if auto in ("semantic","multi"):
         from test_semantic_discovery import SemanticChat
         chat=SemanticChat()
         goal="Improve the reliability of the project."
+    if auto=="multi":
+        from test_semantic_discovery import add_dependency, request_more
+        import test_ajc01_quality_revision as quality_fixture
+        add_dependency(api)
+        request_more(chat)
+        original_answer=chat.response_text
+        def answer(prompt):
+            value=json.loads(original_answer(prompt))
+            if value["decision"]=="propose":
+                value["additional_edits"]=[dict(path="src/helper.py",excerpt="return 2",
+                                               reason="Update the supporting factor with the square implementation.")]
+            return j.canonical(value)
+        chat.response_text=answer
+        original_patch=quality_fixture.patch
+        def multi_patch():
+            value=original_patch()
+            value["edits"].append(dict(path="src/helper.py",before="return 2\n",after="return 3\n"))
+            return value
+        monkeypatch.setattr(quality_fixture,"patch",multi_patch)
     profile_path=pilots.parent/"project.json"
     rt.write_new(profile_path,request)
     cls=a.ex.GhApi
@@ -237,3 +256,28 @@ def test_distinct_original_intents_do_not_share_prepared_work(journey):
     # Four research turns in one chat, four separate Work READY chats.
     assert len(x.chat.payloads)==5
     assert not x.api.writes and not x.sends and not r.ids(x.registry)
+
+
+@pytest.mark.parametrize("journey",["multi"],indirect=True)
+def test_broad_goal_completes_one_multifile_draft(journey):
+    x=journey
+    code,out=x.execute()
+    assert code==0,out.err
+    result=json.loads(out.out)
+    assert result["state"]=="completed" and result["completion_id"]
+    assert result["scope"]=="first_increment" and result["ci"]["conclusion"]=="success"
+    assert len(x.confirmations)==1 and len(x.sends)==4 and len(x.chat.sends)==5
+    assert len(x.api.writes)==6
+    assert [endpoint for endpoint,_ in x.api.writes]==[
+        "/git/blobs","/git/blobs","/git/trees","/git/commits","/git/refs","/pulls"]
+    changed={row["path"] for row in x.api.writes[2][1]["tree"]}
+    assert changed=={"src/math.py","src/helper.py"}
+    assert x.api.next_tree["tests/test_math.py"]==x.api.base["tests/test_math.py"]
+    assert x.api.next_tree[x.api.git.workflow_path]==x.api.base[x.api.git.workflow_path]
+    assert x.api.refs["main"]==x.api.git.commit and not x.api.pr["merged"]
+    view=r.status(x.registry,result["work_id"])
+    assert not view["pending_intents"] and not view["pending_post_intents"] and view["revoked"]
+    before=len(x.api.calls)
+    code,out=x.execute()
+    assert code==0 and json.loads(out.out)==result
+    assert len(x.api.calls)==before and len(x.api.writes)==6 and len(x.confirmations)==1
