@@ -304,7 +304,8 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
         verification=nv.read_result(root,job,previous,receipt,len(records))
         return dict(common,state="frontier_observed",round=len(records)+1,
                     observation=_snapshot(observed),records=records,review=review,
-                    verification=verification,research=research)
+                    verification=verification,research=research,
+                    remote_pending=verification is None and cp._exists(nv.folder(root,len(records))/"remote-request.json"))
 
 
 def advance_project(registry,repository,*,evidence="",evidence_head=None,approve,progress,
@@ -362,6 +363,10 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
                         activity=frontier["activity"],publication=snapshot["publication"],
                         review=review["verification"],goal_completed=False,outer_feedback_requests=0)
         research=frontier["research"]
+        if not evidence and frontier["remote_pending"]:
+            return dict(state="remote_witness_pending",repository=repository,goal=frontier["goal"],
+                        activity=frontier["activity"],publication=snapshot["publication"],
+                        goal_completed=False,outer_feedback_requests=0)
         if (not evidence and frontier["verification"] is None and research is not None
                 and research["proposal"]["decision"]=="propose"):
             return dict(state="research_witness_approval_required",repository=repository,

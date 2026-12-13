@@ -262,3 +262,37 @@ has executed, the feedback summary carries the hypothesis, falsifier and
 bounded source excerpt along with the actual observations. A different manual
 witness is never described using the unrelated research hypothesis. No model
 turn is dispatched by observation.
+
+## Portable remote witness handoff
+
+The controller need not have Docker. With an approved image ID and existing
+research proposal, export the exact projected source bytes and witness:
+
+```sh
+codexia runtime verify-native --registry REG --work WORK_ID --proposed --runner-image sha256:IMAGE_ID --remote-export
+```
+
+The returned request path is a bounded JSON capsule. Review it before transfer:
+public repositories can still contain sensitive source. On a trusted Linux
+Docker host with the same Codexia revision, the exact image already present,
+and an existing dedicated state directory, run:
+
+```sh
+python -m codexia_manual_agent.standalone_host.native_remote_witness --request request.json --state worker-state --result receipt.json
+```
+
+Transfer the receipt back through a trusted channel; retain the same worker
+state directory for recovery. Import with the same registry, Work, witness
+selection and image using `--remote-result receipt.json` instead of
+`--remote-export`. The owner must explicitly confirm receipt provenance.
+The existing verification record and feedback retain the remote origin and
+request/receipt digests. A digest is not a signature, and the transferred
+receipt is not provider-attested. No local Docker execution occurs on import.
+The observer reports pending remote evidence; it cannot dispatch remote work.
+
+No generic remote GitHub dispatch, automated upload/download, Runplane grant,
+or default-branch deployment is added by this change. The CI fixture executes
+the portable handoff in a trusted test job; it is not a live provider service.
+A worker running in a different state root may execute the same request again;
+there is no distributed exactly-once guarantee. Unknown container effects
+are fenced within the retained worker state. No semantic completion follows.

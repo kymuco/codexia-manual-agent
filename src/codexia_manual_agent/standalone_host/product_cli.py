@@ -40,7 +40,10 @@ def add_parser(subparsers):
     p=command('verify-native',work=True);witness=p.add_mutually_exclusive_group(required=True)
     witness.add_argument('--witness',type=Path,help='Independent unittest source file selected by the owner')
     witness.add_argument('--proposed',action='store_true',help='Use the exact saved research proposal witness')
-    p.add_argument('--runner-image',required=True,help='Trusted local Python image ID')
+    p.add_argument('--runner-image',required=True,help='Trusted Python image ID on execution host')
+    remote=p.add_mutually_exclusive_group()
+    remote.add_argument('--remote-export',action='store_true',help='Prepare portable request, no execution')
+    remote.add_argument('--remote-result',type=Path,help='Import receipt from a separately trusted worker')
     p=command('review',work=True);p.add_argument('--verification',type=Path,required=True,help='Owner-selected exact verifier/target descriptor; optionally discover run and job IDs')
     p=command('advance');p.add_argument('--repository',required=True,help='Continue the current native project activity when new evidence exists')
     p.add_argument('--evidence',default='',help='Additional operator observations; requires exact evidence HEAD')
@@ -115,9 +118,14 @@ def dispatch(x,service):
         if not x.proposed:
             with r.safe_path(x.witness).open('rb') as source:
                 witness=source.read(nv.MAX_WITNESS_BYTES+1)
+        from codexia_manual_agent.standalone_host import native_remote_witness as rw
+        remote_receipt=None if x.remote_result is None else rw.read_receipt(x.remote_result)
         return nv.verify_native(x.registry,x.work,x.runner_image,witness,
                                 approve=lambda:confirm('VERIFY NATIVE'),
-                                progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+                                progress=lambda msg:print(msg,file=sys.stderr,flush=True),
+                                remote=x.remote_export or x.remote_result is not None,
+                                remote_receipt=remote_receipt,
+                                import_approve=lambda:confirm('IMPORT REMOTE'))
     if action=='review':
         from codexia_manual_agent.standalone_host import native_review as nr
         return nr.record_review(x.registry,x.work,rt.read_json(x.verification),
