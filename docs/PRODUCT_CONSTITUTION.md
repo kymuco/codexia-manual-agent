@@ -108,3 +108,10 @@ Measure actual end-to-end usefulness and owner active time against direct chat.
 A bounded foreground trial is not continuous responsibility: new work selection,
 provider-enforced authority, revocation and canonical terminal semantics remain
 explicit acceptance gaps. Never widen permissions to make a demo look autonomous.
+
+
+Repository product acceptance must use GitHub CI for target-code execution.
+Do not require Docker, SSH or a local runner on the owner's computer.
+Local execution remains an explicitly selected optional capability, not a
+prerequisite for independent cognitive activity or repository delegation.
+Separate observation of CI from independent behavioral evidence.

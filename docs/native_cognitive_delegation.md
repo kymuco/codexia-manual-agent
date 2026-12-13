@@ -382,3 +382,18 @@ automatic merge, semantic acceptance or new project objective. On re-entry,
 known outcomes are reused and fresh effects require fresh consent; frontiers beyond the selected budget are not admitted by the initial bounded slice. A stop or a failure
 may still require a human decision. This is a foreground product acceptance
 slice, not an always-on project owner.
+
+
+## GitHub-only product journey (preferred for repository development)
+
+Use `runtime delegate --native-chat --github-login LOGIN --follow-through-ci`
+with the existing registry, auth file, repository and natural goal. One START
+WORK confirmation admits the initial draft and up to two evidence-triggered
+continuations. The native developer chooses tests within the existing draft
+and CI configuration; the host observes existing pinned GitHub CI. The host
+does not run target code, start Docker, require an image, send a separate
+research proposal or transfer an experiment to a worker. An unchanged
+observation quiesces, a pending/unknown operation is not replayed, and a
+previous review or experiment is not silently taken over. GitHub CI metadata
+is not independent behavioral verification. No new workflow or merge.
+The optional local experiment mode is separate, never an automatic fallback.

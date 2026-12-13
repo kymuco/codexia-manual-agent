@@ -51,7 +51,7 @@ class ProductService:
 
 
 def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,progress,
-                    follow_through_image=None,follow_through_rounds=2,read=None,client_for=None,canonical=None,
+                    follow_through_image=None,follow_through_ci=False,follow_through_rounds=2,read=None,client_for=None,canonical=None,
                     research_client_for=None,research_canonical=None,run=None,sleep=None):
     """One foreground product journey using existing durable native operations.
 
@@ -68,13 +68,22 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
     )
     j.require(type(follow_through_rounds) is int and 1<=follow_through_rounds<=3,
               "PRODUCT_FOLLOW_THROUGH_BUDGET")
+    j.require(type(follow_through_ci) is bool and not (follow_through_ci and follow_through_image is not None),
+              "PRODUCT_FOLLOW_THROUGH_MODE")
     if follow_through_image is not None:ae.image_id(follow_through_image)
     sleep=time.sleep if sleep is None else sleep
     admitted=False
     def consent():
         nonlocal admitted
         if admitted:return
-        if follow_through_image is not None:
+        if follow_through_ci:
+            progress(f"One bounded foreground Work: initial draft and at most {follow_through_rounds} "
+                     "evidence-triggered continuations on the same draft using existing GitHub CI. "
+                     "No local target execution, Docker, SSH, new workflow or merge. "
+                     "Native connector restrictions are instructions, not technical ACLs. "
+                     "CI metadata is not independent semantic verification. "
+                     "A new invocation needs fresh consent for any new effects.")
+        elif follow_through_image is not None:
             progress(f"One bounded foreground Work: initial draft, up to {follow_through_rounds} "
                      f"research proposals, {2*follow_through_rounds} isolated unittest executions "
                      f"using the selected local image, and {follow_through_rounds} "
@@ -108,11 +117,13 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
     def result(state,**extra):
         current=link()
         j.require(current["work_id"]==wid,"PRODUCT_WORK_CHANGED")
+        if follow_through_ci:
+            extra.update(verification_mode="github-ci-only",independent_behavioral_verification=False)
         return dict(state=state,delegation=initial,work=current,work_id=wid,
                     publication=current["publication"],goal_completed=False,
                     provider_scope_enforced=False,**extra)
     observed=observe()
-    if follow_through_image is None:
+    if follow_through_image is None and not follow_through_ci:
         return result(observed["state"],observation=observed)
     root=r.safe_path(activity)
     latest={}
@@ -126,23 +137,31 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
         if slot>=follow_through_rounds:
             return result("activity_budget_exhausted" if follow_through_rounds>1
                           else observed["state"],observation=observed,**latest)
-        if (nv.folder(root,slot)/"intent.json").exists() and not ns.result_path(root,slot).exists():
+        if follow_through_ci:
+            # No local or portable witness scheduling, no new research chat.
+            # Continue only on an unconsumed CI observation. Do not silently
+            # take over a previously started experiment or reviewed frontier.
+            if (observed["state"]!="feedback_approval_required"
+                    or ns.folder(root,slot).exists() or nv.folder(root,slot).exists()):
+                return result(observed["state"],observation=observed,**latest)
+        elif (nv.folder(root,slot)/"intent.json").exists() and not ns.result_path(root,slot).exists():
             return result(observed["state"],observation=observed,**latest)
         if (root/"feedback-v1"/f"{slot+1:04d}"/"round.json").exists():
             return result(observed["state"],observation=observed,**latest)
-        research=ns.propose(registry,wid,approve=consent,progress=progress,read=read,
-                            client_for=research_client_for,canonical=research_canonical,
-                            expected_slot=slot)
-        latest=dict(research=research)
-        if research["state"]!="research_proposed":
-            return result(research["state"],**latest)
-        if ns.repeated_witness(root,slot,research["publication"],
-                              research["proposal"]["witness_sha256"],follow_through_image):
-            return result("research_duplicate_experiment",**latest)
-        checked=nv.verify_native(registry,wid,follow_through_image,None,
-                                 approve=consent,progress=progress,read=read,run=run,
-                                 expected_slot=slot)
-        latest["verification"]=checked
+        if not follow_through_ci:
+            research=ns.propose(registry,wid,approve=consent,progress=progress,read=read,
+                                client_for=research_client_for,canonical=research_canonical,
+                                expected_slot=slot)
+            latest=dict(research=research)
+            if research["state"]!="research_proposed":
+                return result(research["state"],**latest)
+            if ns.repeated_witness(root,slot,research["publication"],
+                                  research["proposal"]["witness_sha256"],follow_through_image):
+                return result("research_duplicate_experiment",**latest)
+            checked=nv.verify_native(registry,wid,follow_through_image,None,
+                                     approve=consent,progress=progress,read=read,run=run,
+                                     expected_slot=slot)
+            latest["verification"]=checked
         feedback=nf.advance_project(registry,repository,approve=consent,progress=progress,
                                     read=read,client_for=client_for,canonical=canonical,
                                     expected_activity=activity,expected_round=slot+1)
