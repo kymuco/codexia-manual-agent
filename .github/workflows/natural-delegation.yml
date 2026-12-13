@@ -17,6 +17,8 @@ jobs:
         run: |
           python3 -m venv .ux-venv
           .ux-venv/bin/python -m pip install -e '.[test]'
+      - name: Native review discovery contract
+        run: .ux-venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_native_work_link.py -k review_discovery
       - name: Native independent review contract
         run: .ux-venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_native_work_link.py -k 'review_evidence or review_rejects or review_decline'
       - name: Native standing observation contract

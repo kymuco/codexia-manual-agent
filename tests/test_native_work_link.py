@@ -286,3 +286,74 @@ def test_review_decline_does_not_record_or_send(env,monkeypatch):
                          verifier_read=data.__getitem__,approve=decline)
     assert r.status(registry,linked["work_id"])["evidence_count"]==2
     assert len(chat.sends)==len(approvals)==1 and not api.writes
+
+
+def _discovery_fixture(view):
+    spec,data=_verification_fixture(view)
+    descriptor={k:v for k,v in spec.items() if k not in ("run_id","job_id")}
+    descriptor["schema"]="codexia.native-review-discovery.v1"
+    query=("repos/owner/verifier/actions/workflows/99/runs?event=push&head_sha="
+           +spec["verifier_commit"]+"&per_page=100")
+    data[query]=dict(total_count=1,workflow_runs=[data["repos/owner/verifier/actions/runs/20"]])
+    return descriptor,spec,data,query
+
+
+def test_review_discovery_resolves_exact_run_without_duplicate_review(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_review as nr
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    linked=nw.link_project(registry,req["repository"])
+    descriptor,spec,data,query=_discovery_fixture(linked)
+    # Existing v1 record remains compatible with a newly resolved descriptor.
+    first=nr.record_review(registry,linked["work_id"],spec,read=feedback.transport["read"],
+                           verifier_read=data.__getitem__,approve=lambda:None)
+    calls=[]
+    def get(endpoint):
+        calls.append(endpoint)
+        return data[endpoint]
+    second=nr.record_review(registry,linked["work_id"],descriptor,read=feedback.transport["read"],
+                            verifier_read=get,approve=lambda:pytest.fail("duplicate approval"))
+    assert query in calls
+    assert first["review"]==second["review"]
+    assert second["state"]=="ready_for_human_review" and second["evidence_count"]==3
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
+
+
+@pytest.mark.parametrize("case",["missing","ambiguous","truncated","pending","failed","rerun","wrong_commit","wrong_repository","wrong_job","wrong_step"])
+def test_review_discovery_blocks_unproven_runs(env,monkeypatch,case):
+    import copy
+    from codexia_manual_agent.standalone_host import native_review as nr
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    linked=nw.link_project(registry,req["repository"])
+    descriptor,spec,data,query=_discovery_fixture(linked)
+    run=data["repos/owner/verifier/actions/runs/20"]
+    job=data["repos/owner/verifier/actions/runs/20/jobs?per_page=100"]["jobs"][0]
+    if case=="missing":data[query]=dict(total_count=0,workflow_runs=[])
+    if case=="ambiguous":data[query]=dict(total_count=2,workflow_runs=[run,dict(run,id=22)])
+    if case=="truncated":data[query]["total_count"]=2
+    if case=="pending":run["status"]="in_progress"
+    if case=="failed":run["conclusion"]="failure"
+    if case=="rerun":run["run_attempt"]=2
+    if case=="wrong_commit":run["head_sha"]="b"*40
+    if case=="wrong_repository":run["head_repository"]["id"]=789
+    if case=="wrong_job":job["name"]="other"
+    if case=="wrong_step":job["steps"][0]["name"]="other"
+    with pytest.raises(j.Blocked,match="NATIVE_REVIEW_"):
+        nr.record_review(registry,linked["work_id"],descriptor,read=feedback.transport["read"],
+                         verifier_read=data.__getitem__,approve=lambda:pytest.fail("unproven review"))
+    assert r.status(registry,linked["work_id"])["evidence_count"]==2
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
+
+
+def test_review_discovery_cannot_query_unrelated_endpoints(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_review as nr
+    _,_,_,_,_,_=prepare(env,monkeypatch)
+    linked=nw.link_project(env[0],env[2]["repository"])
+    descriptor,_,_,query=_discovery_fixture(linked)
+    def denied(*a,**k):pytest.fail("unexpected gh call")
+    reader=nr.VerifierRead(descriptor,run=denied)
+    with pytest.raises(j.Blocked,match="NATIVE_REVIEW_GET_SCOPE"):
+        reader("repos/owner/verifier/actions/runs/999")
+    with pytest.raises(j.Blocked,match="NATIVE_REVIEW_GET_SCOPE"):
+        reader(query.replace("99/runs","98/runs"))
