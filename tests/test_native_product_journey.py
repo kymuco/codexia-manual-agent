@@ -166,3 +166,40 @@ def test_invalid_product_budget_blocks_before_dispatch(env):
             approve=lambda:pytest.fail("approval"),progress=lambda _:None,
             follow_through_image=IMAGE,follow_through_rounds=17,
             read=lambda _:pytest.fail("read"))
+
+
+def test_github_only_product_journey_without_local_runner(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import autonomous_execution as ae, native_research as ns, native_verification as nv
+    def denied(*a,**k):pytest.fail("GitHub-only mode must not execute locally or require a witness")
+    monkeypatch.setattr(ae,"run_container",denied)
+    monkeypatch.setattr(ae,"image_id",denied)
+    monkeypatch.setattr(ns,"propose",denied)
+    monkeypatch.setattr(nv,"verify_native",denied)
+    results=[]
+    def start(*args,**kwargs):
+        out=ps.delegate_native(*args,**kwargs,follow_through_ci=True)
+        results.append(out)
+        return out["delegation"]
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch,start=start)
+    out=results[0]
+    assert out["state"]=="awaiting_new_evidence"
+    assert out["verification_mode"]=="github-ci-only"
+    assert out["work"]["evidence_count"]==4 and out["work"]["feedback_rounds"]==1
+    assert not out["goal_completed"] and not out["independent_behavioral_verification"]
+    assert len(chat.sends)==2 and len(approvals)==1 and not api.writes
+    assert "Observed draft and CI" in chat.sends[1][1]
+    assert chat.sends[0][0]==chat.sends[1][0]
+    again=ps.delegate_native(env[0],env[2]["repository"],"Improve square.",
+        env[2]["transport"]["auth_file"],attempt="native-feedback-fixture",login="owner",
+        **dict(feedback.transport,approve=denied),follow_through_ci=True)
+    assert again["state"]==out["state"] and again["work_id"]==out["work_id"]
+    assert len(chat.sends)==2 and len(approvals)==1
+
+
+def test_github_only_rejects_mixed_execution_before_any_effect(env):
+    with pytest.raises(j.Blocked,match="PRODUCT_FOLLOW_THROUGH_MODE"):
+        ps.delegate_native(env[0],env[2]["repository"],"Improve square.",
+            env[2]["transport"]["auth_file"],attempt="invalid",login="owner",
+            approve=lambda:pytest.fail("approval"),progress=lambda _:None,
+            follow_through_ci=True,follow_through_image=IMAGE,
+            read=lambda _:pytest.fail("read"))
