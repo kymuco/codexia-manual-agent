@@ -35,6 +35,7 @@ def add_parser(subparsers):
     execution.add_argument('--remote',action='store_true',help='Develop and publish an exact draft without local code execution; observe repository CI')
     execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
+    p=command('link-native');p.add_argument('--repository',required=True,help='Record the current native activity in canonical Work history without execution authority')
     p=command('advance');p.add_argument('--repository',required=True,help='Continue the current native project activity when new evidence exists')
     p.add_argument('--evidence',default='',help='Additional operator observations; requires exact evidence HEAD')
     p.add_argument('--evidence-head',help='Commit SHA to which the additional evidence applies')
@@ -93,6 +94,9 @@ def dispatch(x,service):
         return delegate(x.registry,rt.read_json(x.profile),x.goal,service=service,
                         approve=lambda:confirm('START'),attempt=x.attempt,
                         progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+    if action=='link-native':
+        from codexia_manual_agent.standalone_host import native_work as nw
+        return nw.link_project(x.registry,x.repository)
     if action=='advance':
         from codexia_manual_agent.standalone_host import native_feedback as nf
         return nf.advance_project(x.registry,x.repository,evidence=x.evidence,evidence_head=x.evidence_head,

@@ -107,5 +107,33 @@ cost/price tradeoff with a fake HTTP transport: native used 4 vs managed
 12 each on all failures, and 2 vs 12 when a later option was cheaper
 (90 vs 60 KGS). This is synthetic behavior, not live latency evidence.
 
-Next: durable Gen2 activity/evidence linkage and explicit bounded standing
-admission with effective provider scope before unattended continuation.
+## Canonical Gen2 evidence linkage (observation-only)
+
+```sh
+codexia runtime link-native --registry REG --repository owner/repo
+codexia runtime list --registry REG
+codexia runtime timeline --registry REG --work WORK_ID
+```
+
+Link the current settled native activity to one deterministic canonical Work
+identity in the existing registry and WorkStore. The original goal and sealed
+job identity are retained. Each settled native turn contributes two exact
+EvidenceRefs (canonical chat receipt and observed draft/result record); later
+feedback appends to the same Work. Digests bind the canonical sealed JSON
+records, and exact source and prior-round validation is repeated on inspection.
+A crash between evidence relations permits prefix recovery; retry neither
+creates a second Work nor sends a message. Pending approved feedback is
+reported as native_recovery_required. Missing activities create no Work.
+
+This is a deliberately non-executable registry entry, not another runtime or
+standing grant. The existing runtime factory cannot arm it; no WorkCompletion
+is manufactured. The Work remains active. Native project claim/feedback
+journals still own effect admission and recovery, and registration is local
+only. A linked result is historical, not a fresh GitHub observation or proof
+of provider-side scope. Imported evidence is not proof of semantic validity.
+The explicit link command is a transitional reconciliation boundary; older
+standalone experiments are not imported. Unattended execution is not enabled.
+
+Next: integrate this reconciliation at the existing lifecycle boundaries,
+then study bounded standing authority with effective provider scope and
+independent semantic completion admission.

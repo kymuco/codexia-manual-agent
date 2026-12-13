@@ -54,10 +54,16 @@ def project_results(out,s,kind,caps):
 
 
 def load_session(root):
+    from codexia_manual_agent.standalone_host import native_work
+    if observation.read_json(safe_path(safe_path(root)/'session.json')).get('schema')==native_work.SCHEMA:
+        return native_work.load_session(root)
     return observation.load_session(root,validate_session=validate_session)
 
 
 def inspect(root,*,timeline=False):
+    from codexia_manual_agent.standalone_host import native_work
+    if observation.read_json(safe_path(safe_path(root)/'session.json')).get('schema')==native_work.SCHEMA:
+        return native_work.inspect(root,timeline=timeline)
     return observation.inspect(root,load_session=load_session,project_results=project_results,timeline=timeline)
 
 def entry(registry,wid):
