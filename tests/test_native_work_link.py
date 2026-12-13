@@ -80,3 +80,35 @@ def test_receipt_tampering_blocks_projection(env,monkeypatch):
     with pytest.raises(Exception):
         r.status(registry,out["work_id"])
     assert not api.writes
+
+
+def test_link_recovers_interrupted_evidence_prefix(env,monkeypatch):
+    _,chat,api,approvals,_,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    real=nw.EvidenceAdmission.record
+    calls=[]
+    def interrupted(self,snapshot,ref):
+        calls.append(ref.evidence_id)
+        if len(calls)==2:
+            raise RuntimeError("simulated local interruption")
+        return real(self,snapshot,ref)
+    monkeypatch.setattr(nw.EvidenceAdmission,"record",interrupted)
+    with pytest.raises(RuntimeError,match="simulated local interruption"):
+        nw.link_project(registry,req["repository"])
+    monkeypatch.setattr(nw.EvidenceAdmission,"record",real)
+    out=nw.link_project(registry,req["repository"])
+    assert out["evidence_count"]==2 and out["revision"]==2
+    assert r.ids(registry)==[out["work_id"]]
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
+
+
+def test_native_registration_cannot_cross_registry(env,monkeypatch):
+    _,chat,api,approvals,_,_=prepare(env,monkeypatch)
+    registry,pilots,req,_,_=env
+    out=nw.link_project(registry,req["repository"])
+    rec=r.entry(registry,out["work_id"])
+    other=r.init(registry.parent/"other-registry",pilots)
+    with pytest.raises(j.Blocked,match="NATIVE_WORK_REGISTRY_CHANGED"):
+        r.register(other,rec["root"],rec["session_sha256"])
+    assert r.ids(other)==[] and r.ids(registry)==[out["work_id"]]
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
