@@ -559,3 +559,40 @@ def test_project_requires_actual_completed_predecessor(env,monkeypatch):
              read=feedback.transport["read"],approve=lambda:pytest.fail("consent"),
              progress=lambda _:None,selector_client_for=lambda *a,**k:pytest.fail("selection"))
     assert len(chat.sends)==2 and not api.writes
+
+
+def test_successor_stale_main_blocks_before_developer_dispatch(env,monkeypatch):
+    previous,old_chat,api,approvals,selector,worker,run,read=_successor_setup(env,monkeypatch)
+    respond=selector.response_text
+    def changed(prompt):
+        result=respond(prompt)
+        api.refs["main"]="0"*40
+        return result
+    selector.response_text=changed
+    with pytest.raises(j.Blocked,match="SUCCESSOR_BASIS_CHANGED"):run()
+    assert len(selector.sends)==1 and not worker.sends and not api.writes
+    assert r.ids(env[0])==[previous["work_id"]]
+
+
+def test_successor_rechecks_previous_draft_at_new_activity_boundary(env,monkeypatch):
+    previous,old_chat,api,approvals,selector,worker,run,read=_successor_setup(env,monkeypatch)
+    original=ps.delegate_native
+    def race(*a,**k):
+        api.pr["draft"]=False
+        return original(*a,**k)
+    monkeypatch.setattr(ps,"delegate_native",race)
+    with pytest.raises(j.Blocked,match="SUCCESSOR_BASIS_CHANGED"):run()
+    assert len(selector.sends)==1 and not worker.sends and not api.writes
+    assert r.ids(env[0])==[previous["work_id"]]
+
+
+def test_successor_unknown_selection_fences_competing_activity(env,monkeypatch):
+    previous,old_chat,api,approvals,selector,worker,run,read=_successor_setup(env,monkeypatch)
+    selector.mode="lost"
+    with pytest.raises(TimeoutError):run()
+    with pytest.raises(j.Blocked,match="NATIVE_SUCCESSOR_PENDING"):
+        ps.delegate_native(env[0],env[2]["repository"],"Competing task.",
+            env[2]["transport"]["auth_file"],attempt="competing-task",login="owner",
+            approve=lambda:pytest.fail("approval"),progress=lambda _:None,read=read,
+            client_for=lambda *a,**k:pytest.fail("dispatch"),follow_through_ci=True)
+    assert len(selector.sends)==1 and not worker.sends and not api.writes
