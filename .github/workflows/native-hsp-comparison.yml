@@ -35,6 +35,12 @@ jobs:
           ref: 1a25a9cd2b275233ca79bb7494e50905064cc9ca
           persist-credentials: false
           path: native
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: kymuco/household-supply-planner
+          ref: 4b207a12e22bb2c1a89c9a79b30eb5c82b75f87a
+          persist-credentials: false
+          path: candidate
       - name: Compare identical offline witnesses
         shell: bash
         run: |
@@ -94,3 +100,23 @@ jobs:
           done
           python3 verifier/experiments/native_comparison/compare_cache.py \
             "$RUNNER_TEMP/baseline-cache.json" "$RUNNER_TEMP/managed-cache.json" "$RUNNER_TEMP/native-cache.json"
+      - name: Independently evaluate actual PR24 cache candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = 4b207a12e22bb2c1a89c9a79b30eb5c82b75f87a
+          test "$(git -C candidate rev-parse HEAD^{tree})" = 68356a726c0bf9a8cf1bb2ef4b6aa8b8727e521b
+          witness="$PWD/verifier/experiments/native_comparison"
+          sha256sum "$witness/candidate_reuse_witness.py" "$witness/compare_candidate_reuse.py" "$witness/provider_witness.py"
+          image=python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+          for variant in baseline candidate; do
+            timeout 60s docker run --rm --pull=never --network=none --read-only \
+              --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 \
+              --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 \
+              --mount "type=bind,src=$PWD/$variant/src,dst=/project/src,readonly" \
+              --mount "type=bind,src=$witness,dst=/witness,readonly" \
+              --env PYTHONPATH=/project/src --entrypoint python "$image" \
+              -B /witness/candidate_reuse_witness.py > "$RUNNER_TEMP/$variant-pr24.json"
+          done
+          python3 verifier/experiments/native_comparison/compare_candidate_reuse.py \
+            "$RUNNER_TEMP/baseline-pr24.json" "$RUNNER_TEMP/candidate-pr24.json"

@@ -37,3 +37,14 @@ an invalid 200 response, and a fixed clock cannot test live freshness. A real
 implementation must preserve observation provenance, expiry, error semantics,
 concurrency, and scope. No live latency, network savings in production, or
 user preference claim follows from this synthetic experiment.
+
+## Actual PR24 independent witness
+
+The same controlled-clock probe runs on the immutable main baseline and
+PR24 head 4b207a12e22bb2c1a89c9a79b30eb5c82b75f87a. No transport cache is
+injected: it measures the actual recommendation implementation. It compares
+complete payloads, changed prices in a fresh invocation, failed-batch retry,
+and the age of a reused observation when another listing acquisition advances
+the clock across the reuse window. The latter is reported separately as a
+counterexample if reproduced; a green workflow is not a freshness verdict.
+No live retailer access. The fixture is intentionally narrow.
