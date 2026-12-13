@@ -275,3 +275,34 @@ def test_semantic_invalid_or_exact_repeat_is_truthful_operational_pause(env,monk
     assert out["state"]==expected and not out["goal_completed"]
     assert len(chat.sends)==(3 if mode=="repeat" else 2) and len(approvals)==1 and not api.writes
     assert nw.observe_registered(env[0],out["work_id"],read=feedback.transport["read"])["state"]==expected
+
+
+def test_github_only_waits_past_previous_poll_cutoff_without_resending(env,monkeypatch):
+    api=env[3]
+    api.mode="pending"
+    waits=[];results=[]
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) in (13,26):
+            api.mode="normal"
+        assert len(waits)<=26
+    def judgment(number,head):
+        assert number==1
+        # The developer changes the draft; GitHub has not yet settled CI.
+        api.new_head="9"*40
+        api.new_tree="7"*40
+        api.next_tree["src/math.py"]["sha"]="6"*40
+        api.refs[api.pr["head"]["ref"]]=api.new_head
+        api.pr["head"]["sha"]=api.new_head
+        api.mode="pending"
+        return dict(decision="review",head=api.new_head,reason="Review after CI.",next=None)
+    def start(*args,**kwargs):
+        out=ps.delegate_native(*args,**kwargs,follow_through_ci=True,sleep=sleep)
+        results.append(out)
+        return out["delegation"]
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch,start=start,judgment=judgment)
+    out=results[0]
+    assert out["state"]=="model_recommends_review"
+    assert len(waits)==26 and len(chat.sends)==2 and len(approvals)==1
+    assert out["work"]["publication"]["head"]=="9"*40
+    assert out["work"]["feedback_rounds"]==1 and not api.writes
