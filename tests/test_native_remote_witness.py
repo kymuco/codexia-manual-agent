@@ -120,3 +120,32 @@ def test_real_remote_witness_handoff(env,monkeypatch,tmp_path):
     assert "FAILED (failures=1)" in result["comparison"]["before"]["output"]
     assert "OK" in result["comparison"]["after"]["output"]
     assert result["evidence_count"]==3 and not api.writes
+
+
+def test_remote_import_requires_prior_export_before_approval(env,monkeypatch):
+    linked,chat,api,approvals,feedback,*_=setup(env,monkeypatch)
+    with pytest.raises(j.Blocked,match="REMOTE_WITNESS_EXPORT_REQUIRED"):
+        import_remote(env,linked,feedback,{},approve=lambda:pytest.fail("approval before export"),
+                      import_approve=lambda:pytest.fail("import"))
+    root=Path(linked["activity"])
+    assert not (root/"verification-v1").exists()
+    assert r.status(env[0],linked["work_id"])["evidence_count"]==2
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
+
+
+def test_remote_resealed_changed_witness_is_not_original_experiment(env,monkeypatch,tmp_path):
+    from codexia_manual_agent.standalone_host import native_remote_witness as rw
+    import base64,copy
+    linked,chat,api,approvals,feedback,*_=setup(env,monkeypatch)
+    request=rw.read_request(Path(prepare_remote(env,linked,feedback)["request_path"]))
+    changed=copy.deepcopy(request)
+    snapshot=changed["snapshots"]["candidate"]
+    row=next(x for x in snapshot["files"] if x["path"]==nv.WITNESS_PATH)
+    raw=WITNESS+b"\n# replacement\n"
+    row.update(content=base64.b64encode(raw).decode("ascii"),blob=nv.p.oid(raw),sha256=nv.p.sha(raw))
+    snapshot["snapshot_sha256"]=j.digest({k:v for k,v in snapshot.items() if k!="snapshot_sha256"})
+    changed=u.seal({k:v for k,v in changed.items() if k!="sha256"})
+    state=tmp_path/"worker";state.mkdir()
+    with pytest.raises(j.Blocked,match="REMOTE_WITNESS_TEST"):
+        rw.execute(changed,state,run=lambda *a:pytest.fail("changed witness"))
+    assert not list(state.iterdir())
