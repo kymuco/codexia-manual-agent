@@ -58,3 +58,21 @@ jobs:
           done
           python3 verifier/experiments/native_comparison/compare.py \
             "$RUNNER_TEMP/baseline.json" "$RUNNER_TEMP/managed.json" "$RUNNER_TEMP/native.json"
+      - name: Compare actual provider acquisition with fake HTTP transport
+        shell: bash
+        run: |
+          set -euo pipefail
+          witness="$PWD/verifier/experiments/native_comparison/provider_witness.py"
+          sha256sum "$witness"
+          image=python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+          for variant in baseline managed native; do
+            timeout 60s docker run --rm --pull=never --network=none --read-only \
+              --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 \
+              --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 \
+              --mount "type=bind,src=$PWD/$variant/src,dst=/project/src,readonly" \
+              --mount "type=bind,src=$witness,dst=/witness.py,readonly" \
+              --env PYTHONPATH=/project/src --entrypoint python "$image" \
+              -B /witness.py > "$RUNNER_TEMP/$variant-provider.json"
+          done
+          python3 verifier/experiments/native_comparison/compare_provider.py \
+            "$RUNNER_TEMP/baseline-provider.json" "$RUNNER_TEMP/managed-provider.json" "$RUNNER_TEMP/native-provider.json"

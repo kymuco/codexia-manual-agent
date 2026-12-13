@@ -10,3 +10,15 @@ no changes to household history and no plan/checkout claim. No live
 market or HSP writes. The remote test runner is network-disabled and
 read-only. This is a task-specific paired behavioral comparison, not a
 general agent benchmark or complete security/correctness audit.
+
+## Provider-level follow-up
+
+The native chat's live feedback report identified that six planner calls do
+not bound all HTTP requests and that early stopping may miss a cheaper recipe.
+The second witness uses real demand-scoped service, Globus provider factory,
+HTML parser, compilation and planner against a fixed fake HTTP transport with
+two exact listing bindings. It observes request multiplicity and the price
+tradeoff on three immutable revisions. Summed per-GET timeout settings are
+not measured elapsed time, a total timeout bound, or a real-world latency
+estimate. No retailer is contacted. The fixture is deliberately synthetic;
+it does not establish catalog-wide behavior or population preferences.
