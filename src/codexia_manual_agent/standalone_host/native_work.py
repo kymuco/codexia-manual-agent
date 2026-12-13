@@ -70,6 +70,7 @@ def _source(registry,activity):
           _ref(root,job,root/"result.json","draft-observation")]
     from codexia_manual_agent.standalone_host import native_review as nr, native_verification as nv, native_research as ns
     completed_rounds=0
+    latest_judgment=None
     unfinished=False
     research=ns.read_result(root,job,previous,receipt,0)
     if research is not None:
@@ -111,6 +112,7 @@ def _source(registry,activity):
             refs.extend((_ref(root,job,path/"turn"/"receipt.json","chat-receipt"),
                          _ref(root,job,path/"result.json","draft-observation")))
             completed_rounds=i
+            latest_judgment=out.get("judgment")
             research=ns.read_result(root,job,previous,receipt,i)
             if research is not None:
                 refs.append(_ref(root,job,ns.result_path(root,i),"research-proposal"))
@@ -127,7 +129,7 @@ def _source(registry,activity):
                       for p in r.safe_path(review_dir).iterdir()),"NATIVE_REVIEW_HISTORY")
     return dict(job=job,root=root,registry=registry,anchor=initial_anchor,refs=tuple(refs),
                 previous=previous,receipt=receipt,completed_rounds=completed_rounds,
-                review=review,unfinished=unfinished,
+                review=review,unfinished=unfinished,latest_judgment=latest_judgment,
                 publication=previous["publication"],ci=previous["ci"],pending=pending,
                 current=history[-1][0]==claim)
 
@@ -195,6 +197,7 @@ def inspect(root,*,timeline=False):
              observed_phase=phase,completion_id=None,attention_id=None,
              grant_admitted=False,revoked=None,goal_completed=False,provider_scope_enforced=False,
              historical_observation=True,publication=source["publication"],ci=source["ci"],
+             latest_judgment=source["latest_judgment"],
              evidence_count=len(refs),feedback_rounds=max(0,sum(x.evidence_kind=="codexia.native.chat-receipt.v1" for x in refs)-1),
              source_evidence_count=len(source["refs"]),roles=0,capabilities=0,
              pending_intents=[],pending_post_intents=[],role_handoffs_unresolved=[],

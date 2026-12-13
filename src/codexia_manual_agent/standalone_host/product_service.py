@@ -129,6 +129,13 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
                     publication=current["publication"],goal_completed=False,
                     provider_scope_enforced=False,**extra)
     observed=observe()
+    # A restarted foreground journey may already own an approved response
+    # with an unsettled CI run. Observe it without another chat dispatch or
+    # approval. An unknown response is a different state and is never replayed.
+    while follow_through_ci and observed["state"]=="feedback_ci_pending":
+        progress("Observing previously dispatched feedback CI; no resend.")
+        sleep(15)
+        observed=observe()
     if follow_through_image is None and not follow_through_ci:
         return result(observed["state"],observation=observed)
     root=r.safe_path(activity)
@@ -183,3 +190,26 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
         observed=observe()
         if link()["feedback_rounds"]!=slot+1:
             return result(observed["state"],observation=observed,**latest)
+
+
+def resume_native(registry,wid,*,approve,progress,read=None,client_for=None,canonical=None,sleep=None):
+    """Resume the exact registered current Native Work with GitHub-only checks.
+
+    Reuse the original goal, attempt, authenticated account and chat identity;
+    never create another task to recover an existing one. An initial draft
+    must already be settled and linked. Any new effects require consent in
+    this invocation; known observations do not. No standing grant.
+    """
+    from codexia_manual_agent.standalone_host import native_work as nw, native_delegation as nd
+    view=r.status(registry,wid)
+    j.require(view["kind"]==nw.KIND,"PRODUCT_RESUME_NATIVE_ONLY")
+    source=nw._source(registry,view["activity"])
+    j.require(source["current"] and nw._work_id(source["job"])==wid,
+              "PRODUCT_RESUME_NOT_CURRENT")
+    job=source["job"]
+    ident=job["identity"]
+    plan=nd._read(source["root"]/"plan.json")
+    return delegate_native(registry,ident["repository"],ident["goal"],ident["auth_file"],
+                           attempt=ident["attempt"],login=plan["execution"]["actor"],
+                           approve=approve,progress=progress,read=read,client_for=client_for,
+                           canonical=canonical,sleep=sleep,follow_through_ci=True)

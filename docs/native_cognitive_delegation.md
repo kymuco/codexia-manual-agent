@@ -421,3 +421,17 @@ requires consent for new effects; this remains foreground, same-draft
 activity, not a standing grant or a new-project-task scheduler. Pending GitHub CI is observed until settled, cancelled or genuinely blocked;
 no fixed polling count is a completion criterion in this route.
 The optional local-runner route is unchanged.
+
+
+## Resume existing native Work
+
+`codexia runtime resume --registry REG --work WORK_ID` resumes the current
+registered native Work in the GitHub-only semantic route. It reads the
+original goal, account, auth-file reference, attempt and chat identity from
+durable records. No repeated intention, new draft, Docker or new transport.
+A historical/superseded Work is not eligible. Known feedback CI is observed
+until settled without a new send or consent; an unknown dispatch stays
+fenced. New model effects require RESUME WORK once in the new invocation.
+The latest explicit model judgment appears in Work status as a historical
+observation, not a canonical terminal transition. A recommendation for
+review still requires appropriate evidence and completion admission.

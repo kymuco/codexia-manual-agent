@@ -38,6 +38,7 @@ def add_parser(subparsers):
     execution.add_argument('--remote',action='store_true',help='Develop and publish an exact draft without local code execution; observe repository CI')
     execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
+    command('resume',work=True)
     p=command('link-native');p.add_argument('--repository',required=True,help='Record the current native activity in canonical Work history without execution authority')
     command('research-native',work=True)
     p=command('verify-native',work=True);witness=p.add_mutually_exclusive_group(required=True)
@@ -111,6 +112,10 @@ def dispatch(x,service):
         return delegate(x.registry,rt.read_json(x.profile),x.goal,service=service,
                         approve=lambda:confirm('START'),attempt=x.attempt,
                         progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+    if action=='resume':
+        from codexia_manual_agent.standalone_host.product_service import resume_native
+        return resume_native(x.registry,x.work,approve=lambda:confirm('RESUME WORK'),
+                             progress=lambda msg:print(msg,file=sys.stderr,flush=True))
     if action=='link-native':
         from codexia_manual_agent.standalone_host import native_work as nw
         return nw.link_project(x.registry,x.repository)
