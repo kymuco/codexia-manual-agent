@@ -102,3 +102,46 @@ def test_protected_leaf_detected_even_without_model_claim():
     for path in (".github/workflows/ci.yml","src/.hidden","pyproject.toml"):
         assert not nd._allowed(path,{"type":"blob","mode":"100644"})
     assert not nd._allowed("src/example.py",{"type":"blob","mode":"120000"})
+
+
+def test_native_publication_pending_resume_and_historical_result(env,monkeypatch):
+    invoke,read,approvals,args=setup(env,monkeypatch)
+    api=env[3]
+    original=read
+    # Model-side connector fixture: the host itself never issues a POST.
+    def effect():
+        from pathlib import Path
+        from codexia_manual_agent.standalone_host import product_registry as r
+        registry,_=r.base(args[0])
+        ident=dict(registry=str(registry),repository=args[1],goal=args[2],
+                   auth_file=u.settings(args[3])["auth_file"],attempt="native-test")
+        job=u.seal(dict(schema=nd.SCHEMA,identity=ident,settings=u.settings(args[3])))
+        branch=nd._branch(job)
+        api.next_tree=copy.deepcopy(api.base)
+        api.next_tree["src/math.py"]["sha"]="8"*40
+        api.commit_created=True
+        api.refs[branch]=api.new_head
+        api.pr=dict(number=7,state="open",draft=True,merged=False,
+                    head=dict(ref=branch,sha=api.new_head,repo=dict(id=123)),
+                    base=dict(ref="main",sha=api.git.commit,repo=dict(id=123)))
+    def get(endpoint):
+        if "/compare/" in endpoint:
+            return dict(merge_base_commit=dict(sha=api.git.commit),status="ahead")
+        if "/pulls?" in endpoint:
+            return [copy.deepcopy(api.pr)] if api.pr else []
+        return original(endpoint)
+    chat=NativeChat(effect)
+    def run():
+        return nd.delegate(*args,attempt="native-test",login="owner",
+                           approve=lambda:approvals.append(True),progress=lambda _:None,
+                           read=get,client_for=lambda *a,**k:chat,canonical=chat.canonical)
+    api.mode="pending"
+    first=run()
+    assert first["state"]=="draft_ci_pending" and first["publication"]["pr"]==7
+    assert first["ci"]["run_id"]==33
+    api.mode="normal"
+    final=run()
+    assert final["state"]=="draft_ci_passed" and final["changed_paths"]==["src/math.py"]
+    assert final["goal_completed"] is False and final["ci_exact_checkout_verified"] is False
+    assert run()==dict(final,historical=True)
+    assert len(chat.sends)==len(approvals)==1 and not api.writes

@@ -235,6 +235,18 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
                         raise j.Blocked("NATIVE_OUTCOME_UNKNOWN") from None
                     raise
             result=observe(plan,read)
+            # A known draft cannot silently be replaced while waiting for CI.
+            bound=root/"draft-bound.json"
+            if cp._exists(bound):
+                j.require(result.get("publication")==_read(bound)["publication"],"NATIVE_DRAFT_CHANGED")
+            elif result.get("publication") is not None:
+                _save(bound,dict(plan_sha256=plan["sha256"],publication=result["publication"]))
+            ci=result.get("ci")
+            run=root/"ci-bound.json"
+            if cp._exists(run):
+                j.require(ci is not None and ci["run_id"]==_read(run)["run_id"],"NATIVE_CI_RUN_CHANGED")
+            elif ci is not None and ci["run_id"] is not None:
+                _save(run,dict(plan_sha256=plan["sha256"],run_id=ci["run_id"]))
             result.update(goal=goal,mode="native-chat",activity=str(root),outer_chat_requests=1,
                           chat_receipt_sha256=report["sha256"] if report else None,
                           conversation_id=report["anchor"]["conversation_id"] if report else None,
