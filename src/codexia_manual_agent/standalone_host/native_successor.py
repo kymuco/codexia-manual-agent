@@ -274,6 +274,9 @@ def select_and_continue(registry,wid,direction,*,approve,progress,read=None,
             j.require(nd._read(path/"approval.json")==u.seal(dict(intent_sha256=intent["sha256"],
                       decision="START PROJECT WORK")),"SUCCESSOR_APPROVAL_CHANGED")
             if not cp._exists(turn/"claimed.json"):
+                # The sealed earlier approval binds the selection intent, not
+                # a standing grant for fresh effects after an interruption.
+                if draft_delivery:consent()
                 _assert_basis(source,context,selected_read)
             cp._fresh_turn(turn,intent,settings,_prompt(context),nd._accept,
                            client_for=selector_client_for,canonical=selector_canonical)

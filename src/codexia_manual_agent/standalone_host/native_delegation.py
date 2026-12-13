@@ -229,6 +229,11 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
             approval=dict(plan_sha256=plan["sha256"],decision="START NATIVE")
             if cp._exists(root/"approval.json"):
                 j.require(_read(root/"approval.json")==u.seal(approval),"NATIVE_APPROVAL_CHANGED")
+                if (origin is not None and origin.get("delivery_policy")==successor.DELIVERY_POLICY
+                        and not cp._exists(turn/"claimed.json")):
+                    # Fresh dispatch in a resumed responsibility invocation
+                    # requires consent; historical receipt observation does not.
+                    approve()
             else:
                 progress(prompt)
                 progress("Review connector permissions: prompt is not an ACL. START NATIVE permits the isolated draft and its CI only. No automatic approval or resend.")
