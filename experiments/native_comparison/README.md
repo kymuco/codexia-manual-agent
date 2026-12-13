@@ -22,3 +22,18 @@ tradeoff on three immutable revisions. Summed per-GET timeout settings are
 not measured elapsed time, a total timeout bound, or a real-world latency
 estimate. No retailer is contacted. The fixture is deliberately synthetic;
 it does not establish catalog-wide behavior or population preferences.
+
+## Research follow-up: request-local reuse
+
+Hypothesis: repeated exact product-page acquisitions account for much of the
+search tradeoff. The new offline witness runs each of the same three pinned
+implementations with direct transport and with an experimental per-invocation
+response reuse wrapper. It requires exact recommendation payload equality,
+unchanged planner-call count and history, and a bounded underlying GET count.
+It checks fresh price data between independent calls and non-reuse of failed
+HTTP responses. The wrapper is fixture code, not a production change. A raw
+HTTP cache can incorrectly refresh the apparent observation timestamp or reuse
+an invalid 200 response, and a fixed clock cannot test live freshness. A real
+implementation must preserve observation provenance, expiry, error semantics,
+concurrency, and scope. No live latency, network savings in production, or
+user preference claim follows from this synthetic experiment.
