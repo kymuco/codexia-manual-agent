@@ -12,6 +12,7 @@ from codexia_manual_agent.standalone_host import (
 SCHEMA="codexia.native-successor.v1"
 ORIGIN="successor-origin.json"
 FOLDER="successor-v1"
+DELIVERY_POLICY="reviewable-draft-v1"
 
 
 def _prompt(context):
@@ -42,10 +43,13 @@ def _prior(source,view):
     j.require(source["acceptance"] is not None and view["state"]=="completed"
               and view["goal_completed"] is True and view["completion_id"],
               "SUCCESSOR_COMPLETED_WORK_REQUIRED")
-    return dict(work_id=view["work_id"],completion_id=view["completion_id"],
+    result=dict(work_id=view["work_id"],completion_id=view["completion_id"],
                 job_sha256=source["job"]["sha256"],objective=view["objective"],
                 publication=source["publication"],acceptance_sha256=source["acceptance"]["sha256"],
                 acceptance_reason=source["acceptance"]["reason"])
+    if view.get("acceptance_basis")=="delegated_draft_delivery":
+        result["acceptance_basis"]="delegated_draft_delivery"
+    return result
 
 
 def _draft_now(plan,source,read):
@@ -78,7 +82,7 @@ def _assert_basis(source,context,read):
     nd._guard(plan,read)
 
 
-def _context(source,view,direction,read):
+def _context(source,view,direction,read,*,draft_delivery=False):
     plan=nd._read(source["root"]/"plan.json")
     nd._guard(plan,read)
     repo,head,rows=d.repository_basis(plan["repository"],read)
@@ -93,10 +97,33 @@ def _context(source,view,direction,read):
         if len(j.canonical(paths+[path]).encode())>16000:break
         paths.append(path)
     nd._guard(plan,read)
-    return dict(direction=direction,repository=plan["repository"],repository_id=repo["id"],
+    context=dict(direction=direction,repository=plan["repository"],repository_id=repo["id"],
                 actor=plan["execution"]["actor"],main=head,main_tree=commit["tree"]["sha"],
                 previous=previous,paths=paths,omitted_paths=len(all_paths)-len(paths),
                 source_projection="bounded path inventory, not source contents")
+    if draft_delivery:
+        _,history,_,_=pc._history(r.safe_path(pc.location(source["job"])),source["job"])
+        prior=[]
+        omitted=0
+        registered=set(r.ids(source["registry"]))
+        for claim,settled in reversed(history):
+            if claim["job_sha256"]==source["job"]["sha256"] or settled is None:continue
+            old=nd._read(pc._job_root(claim["identity"])/"job.json")
+            if old["schema"]!=nd.SCHEMA:continue
+            wid=nw._work_id(old)
+            if wid not in registered:continue
+            historical=r.status(source["registry"],wid)
+            if historical["state"]!="completed":continue
+            item=dict(work_id=wid,objective=historical["objective"],publication=historical["publication"],
+                      acceptance_basis=historical.get("acceptance_basis"),historical=True)
+            if len(j.canonical(prior+[item]).encode())>16000:
+                omitted+=1
+                continue
+            prior.append(item)
+        context.update(delivery_policy=DELIVERY_POLICY,earlier_deliveries=prior,
+                       omitted_earlier_deliveries=omitted,
+                       delivery_note="Select a reviewable draft delivery, not proven product completion. Earlier deliveries are historical; inspect actual open PRs and avoid duplicating or relying on unmerged work.")
+    return context
 
 
 def _intent(source,view,context):
@@ -150,6 +177,8 @@ def _child_identity(source,selection):
     goal=("Project direction: "+context["direction"]+"\nSelected improvement: "+proposal["goal"]+
           "\nThis objective is subordinate to the human direction. Preserve earlier work; do not depend on unmerged changes or modify or duplicate existing draft PR #"+
           str(previous["publication"]["pr"])+".")
+    if context.get("delivery_policy")==DELIVERY_POLICY:
+        goal="Deliver a reviewable isolated draft for the following selected improvement. The delivery is a draft with observed existing CI and an explicit model recommendation for review, not independent behavioral verification or product acceptance.\n"+goal
     nd.p.text(goal,1600)
     ident=source["job"]["identity"]
     return dict(registry=ident["registry"],repository=ident["repository"],auth_file=ident["auth_file"],
@@ -158,11 +187,14 @@ def _child_identity(source,selection):
 
 def _origin(source,view,selection,identity):
     context=selection["context"]
-    return dict(schema=SCHEMA,predecessor_job_sha256=source["job"]["sha256"],
+    result=dict(schema=SCHEMA,predecessor_job_sha256=source["job"]["sha256"],
                 predecessor_work_id=view["work_id"],predecessor_completion_id=view["completion_id"],
                 selection_sha256=selection["sha256"],repository_id=context["repository_id"],
                 base_commit=context["main"],base_tree=context["main_tree"],actor=context["actor"],
                 child_identity_sha256=j.digest(identity))
+    if context.get("delivery_policy")==DELIVERY_POLICY:
+        result.update(delivery_policy=DELIVERY_POLICY,delivery_direction=context["direction"])
+    return result
 
 
 def validate_origin(registry,job,project,origin,*,read=None,check_live=False):
@@ -188,7 +220,8 @@ def validate_origin(registry,job,project,origin,*,read=None,check_live=False):
 
 def select_and_continue(registry,wid,direction,*,approve,progress,read=None,
                         selector_client_for=None,selector_canonical=None,
-                        client_for=None,canonical=None,sleep=None):
+                        client_for=None,canonical=None,sleep=None,draft_delivery=False):
+    j.require(type(draft_delivery) is bool,"SUCCESSOR_DELIVERY_MODE")
     from codexia_manual_agent.standalone_host.product_service import delegate_native
     nd.p.text(direction,500)
     view=r.status(registry,wid)
@@ -209,6 +242,7 @@ def select_and_continue(registry,wid,direction,*,approve,progress,read=None,
                  "using existing GitHub CI only, if the model finds useful work. "
                  "No changes to earlier drafts, merge, workflow changes or standing authority. "
                  "Native connector restrictions are instructions, not technical ACLs.")
+        if draft_delivery:progress("The new Work objective is delivery of a reviewable draft; its declared delivery criterion is not acceptance of product behavior.")
         approve()
         admitted=True
     with rt.owner(r.safe_path(pc.location(job))):
@@ -228,8 +262,9 @@ def select_and_continue(registry,wid,direction,*,approve,progress,read=None,
                 context=intent["context"]
                 j.require(intent==u.seal(_intent(source,view,context)) and context["direction"]==direction,
                           "SUCCESSOR_INTENT_CHANGED")
+                j.require((context.get("delivery_policy")==DELIVERY_POLICY)==draft_delivery,"SUCCESSOR_DELIVERY_MODE")
             else:
-                context=_context(source,view,direction,selected_read)
+                context=_context(source,view,direction,selected_read,draft_delivery=draft_delivery)
                 body=_intent(source,view,context)
                 consent()
                 _assert_basis(source,context,selected_read)
@@ -245,6 +280,7 @@ def select_and_continue(registry,wid,direction,*,approve,progress,read=None,
             selection=nd._save(path/"result.json",_saved(source,view))
         context=selection["context"];proposal=selection["proposal"]
         j.require(context["direction"]==direction,"SUCCESSOR_DIRECTION_CHANGED")
+        j.require((context.get("delivery_policy")==DELIVERY_POLICY)==draft_delivery,"SUCCESSOR_DELIVERY_MODE")
         common=dict(predecessor_work_id=wid,predecessor_completion_id=view["completion_id"],
                     proposal=proposal,selection_sha256=selection["sha256"],
                     project_completed=False,provider_scope_enforced=False)

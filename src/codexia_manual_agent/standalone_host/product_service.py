@@ -221,3 +221,57 @@ def continue_project(registry,wid,direction,**kwargs):
     """Continue from an accepted Work without asking the owner for a task."""
     from codexia_manual_agent.standalone_host.native_successor import select_and_continue
     return select_and_continue(registry,wid,direction,**kwargs)
+
+
+def own_project(registry,wid,direction,*,approve,progress,read=None,selector_client_for=None,
+                selector_canonical=None,client_for=None,canonical=None,sleep=None):
+    """Foreground project responsibility: one consent, no fixed Work count.
+
+    Every new objective is explicitly a reviewable draft delivery. Product
+    acceptance remains separate. Cancellation exits this invocation; no
+    standing authority, no automatic restart, no unknown effect replay.
+    """
+    from codexia_manual_agent.standalone_host import native_successor as ns,native_completion as nc,native_work as nw
+    view=r.status(registry,wid)
+    j.require(view["kind"]==nw.KIND,"PROJECT_RESPONSIBILITY_NATIVE_ONLY")
+    admitted=False
+    delivered=[]
+    def consent():
+        nonlocal admitted
+        if admitted:return
+        progress("Foreground project responsibility in the same repository: choose, develop and deliver "
+                 "as many distinct reviewable drafts as model judgment warrants, using existing GitHub CI only. "
+                 "No merge, prior draft mutation, workflow changes, live effects or other repositories. "
+                 "Delivery is not product acceptance or independent behavioral proof. "
+                 "Cancel this invocation to stop further scheduling. Native connector permissions are not enforced by prompts. "
+                 "A new invocation requires consent for new effects.")
+        approve()
+        admitted=True
+    options=dict(approve=consent,progress=progress,read=read,client_for=client_for,
+                 canonical=canonical,sleep=sleep)
+    if not view["goal_completed"]:
+        source=nw._source(registry,view["activity"])
+        origin=source["origin"]
+        j.require(origin is not None and origin.get("delivery_policy")==ns.DELIVERY_POLICY
+                  and origin.get("delivery_direction")==direction,"PROJECT_RESPONSIBILITY_DELIVERY_REQUIRED")
+        if view["observed_phase"]!="native_acceptance_pending":
+            out=resume_native(registry,wid,**options)
+            if out["state"]!="model_recommends_review":
+                return dict(out,delivered=delivered,project_completed=False)
+        accepted=nc.accept_delivery(registry,wid,approve=consent,progress=progress,read=read)
+        delivered.append(dict(work_id=wid,completion_id=accepted["completion_id"],
+                              publication=accepted["publication"]))
+    while True:
+        out=continue_project(registry,wid,direction,draft_delivery=True,
+                             selector_client_for=selector_client_for,selector_canonical=selector_canonical,**options)
+        if out["state"] not in ("model_recommends_review","completed","native_acceptance_pending"):
+            return dict(out,delivered=delivered,project_completed=False)
+        new=out["work_id"]
+        j.require(new!=wid,"PROJECT_RESPONSIBILITY_STALLED")
+        accepted=nc.accept_delivery(registry,new,approve=consent,progress=progress,read=read)
+        j.require(accepted["state"]=="completed" and accepted["acceptance_basis"]=="delegated_draft_delivery",
+                  "PROJECT_RESPONSIBILITY_DELIVERY_REQUIRED")
+        delivered.append(dict(work_id=new,completion_id=accepted["completion_id"],
+                              publication=accepted["publication"]))
+        progress("Delivered draft PR #"+str(accepted["publication"]["pr"])+". Evaluating next useful work.")
+        wid=new

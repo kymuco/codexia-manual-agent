@@ -40,6 +40,7 @@ def add_parser(subparsers):
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
     command('resume',work=True)
     p=command('continue-project',work=True);p.add_argument('--direction',required=True,help='Project direction; Codexia chooses the next useful task')
+    p=command('own-project',work=True);p.add_argument('--direction',required=True,help='Foreground project responsibility for reviewable drafts; no merge')
     p=command('accept-native',work=True);p.add_argument('--head',required=True);p.add_argument('--reason',required=True,help='Why the exact draft satisfies this Work objective')
     p=command('link-native');p.add_argument('--repository',required=True,help='Record the current native activity in canonical Work history without execution authority')
     command('research-native',work=True)
@@ -114,6 +115,10 @@ def dispatch(x,service):
         return delegate(x.registry,rt.read_json(x.profile),x.goal,service=service,
                         approve=lambda:confirm('START'),attempt=x.attempt,
                         progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+    if action=='own-project':
+        from codexia_manual_agent.standalone_host.product_service import own_project
+        return own_project(x.registry,x.work,x.direction,approve=lambda:confirm('START PROJECT RESPONSIBILITY'),
+                           progress=lambda msg:print(msg,file=sys.stderr,flush=True))
     if action=='continue-project':
         from codexia_manual_agent.standalone_host.product_service import continue_project
         return continue_project(x.registry,x.work,x.direction,approve=lambda:confirm('START PROJECT WORK'),

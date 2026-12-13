@@ -478,3 +478,26 @@ is not a provider ACL. A stop is not project completion. This admits one
 successor draft, not indefinite project ownership; further delegation still
 needs appropriate authority. Model selection and CI are not independent
 behavioral proof.
+
+
+## Foreground project responsibility for draft delivery
+
+`runtime own-project --registry REG --work WORK_ID --direction "project direction"`
+admits one foreground invocation with START PROJECT RESPONSIBILITY. It
+starts from an accepted native Work or resumes a Work explicitly selected
+under the same draft-delivery direction. The model chooses the next useful
+improvement or stops, requests judgment, or reports a blocker. New Work
+objectives explicitly concern delivery of a reviewable isolated draft.
+An exact observed draft, successful existing CI and a current explicit
+model review recommendation permit the separate native-draft-delivery
+completion criterion. The originating selection binds the policy; older
+objectives cannot be retroactively treated as delivered. This is not
+owner-attested product acceptance or independent behavioral verification.
+Previous deliveries are supplied as historical context. No preset Work
+count, no local target execution, no merge, no automatic restart or
+standing provider permission. A fresh invocation requires consent for new
+effects. Resume from the current Work rather than re-running older
+predecessors; unknown dispatches remain fenced. Cancel the foreground
+process to stop further scheduling; an already dispatched external turn
+may still have effects. Model judgment and CI remain insufficient for
+asserting product-level success.

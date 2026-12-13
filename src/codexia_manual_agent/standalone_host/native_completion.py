@@ -25,6 +25,8 @@ from codexia_manual_agent.standalone_host import (
 SCHEMA="codexia.native-owner-acceptance.v1"
 FILENAME="completion-acceptance.json"
 PROVIDER="codexia:native-owner-acceptance@1.0.0"
+DELIVERY_SCHEMA="codexia.native-draft-delivery.v1"
+DELIVERY_PROVIDER="codexia:native-draft-delivery@1.0.0"
 
 
 def frozen(root):
@@ -46,31 +48,52 @@ def _eligible(source):
                   or cp._exists(nv.result_path(source["root"],slot)),"NATIVE_ACCEPTANCE_PENDING_VERIFICATION")
 
 
-def _body(source,reason,created_at):
+def _delivery_reason(source):
+    from codexia_manual_agent.standalone_host.native_successor import DELIVERY_POLICY
+    origin=source["origin"]
+    j.require(origin is not None and origin.get("delivery_policy")==DELIVERY_POLICY
+              and source["job"]["identity"]["goal"].startswith("Deliver a reviewable isolated draft"),
+              "NATIVE_DELIVERY_POLICY_REQUIRED")
+    judgment=source["latest_judgment"]
+    j.require(judgment is not None and judgment["decision"]=="review"
+              and judgment["head"]==source["publication"]["head"],"NATIVE_DELIVERY_REVIEW_REQUIRED")
+    return judgment["reason"].strip()
+
+
+def _body(source,reason,created_at,*,delivery=False):
     nd.p.text(reason,1600)
     j.require(reason==reason.strip(),"NATIVE_ACCEPTANCE_REASON")
     stamp=datetime.fromisoformat(created_at)
     j.require(stamp.tzinfo is not None and stamp.isoformat()==created_at,"NATIVE_ACCEPTANCE_TIME")
-    return dict(schema=SCHEMA,job_sha256=source["job"]["sha256"],
+    result=dict(schema=SCHEMA,job_sha256=source["job"]["sha256"],
                 receipt_sha256=source["receipt"]["sha256"],
                 observation=nf._snapshot(source["previous"]),slot=source["completed_rounds"],
                 evidence_sha256=j.digest([ref.to_dict() for ref in source["refs"]]),
                 reason=reason,created_at=created_at,decision="ACCEPT WORK")
+    if delivery:
+        j.require(reason==_delivery_reason(source),"NATIVE_DELIVERY_REASON")
+        result.update(schema=DELIVERY_SCHEMA,decision="DRAFT DELIVERED",origin_sha256=source["origin"]["sha256"])
+    return result
 
 
 def read_acceptance(source):
     if not frozen(source["root"]):return None
     _eligible(source)
     row=nd._read(source["root"]/FILENAME)
-    j.require(row==u.seal(_body(source,row["reason"],row["created_at"])),"NATIVE_ACCEPTANCE_CHANGED")
+    j.require(row==u.seal(_body(source,row["reason"],row["created_at"],
+                               delivery=row["schema"]==DELIVERY_SCHEMA)),"NATIVE_ACCEPTANCE_CHANGED")
     return row
 
 
-def _bindings():
-    binding=WorkflowBinding.create(workflow_id="codexia:native-owner-acceptance",version="1.0.0",
-                                  definition_digest=j.sha(SCHEMA+":exact-current-owner-attestation"))
-    pack=PackBinding.create(pack_id="codexia:native-owner-acceptance",version="1.0.0",
-                           definition_digest=j.sha(SCHEMA+":pack"),
+def _bindings(accepted):
+    delivery=accepted["schema"]==DELIVERY_SCHEMA
+    name="codexia:native-draft-delivery" if delivery else "codexia:native-owner-acceptance"
+    schema=DELIVERY_SCHEMA if delivery else SCHEMA
+    criterion=":exact-current-reviewable-draft" if delivery else ":exact-current-owner-attestation"
+    binding=WorkflowBinding.create(workflow_id=name,version="1.0.0",
+                                  definition_digest=j.sha(schema+criterion))
+    pack=PackBinding.create(pack_id=name,version="1.0.0",
+                           definition_digest=j.sha(schema+":pack"),
                            members=(PackMemberBinding.create(kind=PackMemberKind.WORKFLOW,
                                semantic_id=binding.workflow_id,version=binding.version,
                                binding_digest=binding.binding_digest),))
@@ -84,14 +107,14 @@ def _checkpoint(snapshot,events,count):
 
 
 def _run(snapshot,accepted):
-    binding,_=_bindings()
+    binding,_=_bindings(accepted)
     return WorkflowRun.create(snapshot=snapshot,binding=binding,
                              workflow_run_id=nw._id(dict(acceptance=accepted["sha256"],kind="workflow")),
                              created_at=accepted["created_at"])
 
 
 def _pin(snapshot,workflow,accepted):
-    _,pack=_bindings()
+    _,pack=_bindings(accepted)
     return PackWorkflowBinding.create(workflow=workflow,snapshot=snapshot,pack=pack,
                                       binding_id=nw._id(dict(acceptance=accepted["sha256"],kind="pack")),
                                       created_at=accepted["created_at"])
@@ -142,25 +165,28 @@ def validate_suffix(snapshot,events,refs,source):
 
 
 class _Criterion:
-    def __init__(self,claim,binding):
+    def __init__(self,claim,binding,provider):
         self.claim=claim
         self.binding=binding
+        self.provider=provider
     def evaluate(self,context):
         ok=context.claim==self.claim and not context.capabilities
-        return CompletionCriterionResult(accepted=ok,reason="Exact owner-attested result acceptance." if ok
+        reason=("Exact delegated reviewable-draft delivery." if self.provider==DELIVERY_PROVIDER else "Exact owner-attested result acceptance.")
+        return CompletionCriterionResult(accepted=ok,reason=reason if ok
                                          else "Acceptance claim or capability context differs.")
 
 
 class _Resolver:
-    def __init__(self,claim,binding,pack):
+    def __init__(self,claim,binding,pack,provider):
         self.claim=claim
         self.binding=binding
         self.pack=pack
+        self.provider=provider
     def resolve(self,*,provider_ref,workflow,pack_binding):
-        j.require(provider_ref==PROVIDER and workflow.run.binding==self.binding and pack_binding.pack==self.pack,
+        j.require(provider_ref==self.provider and workflow.run.binding==self.binding and pack_binding.pack==self.pack,
                   "NATIVE_COMPLETION_PROVIDER")
         return SimpleNamespace(workflow_binding=self.binding,pack_binding_digest=self.pack.binding_digest,
-                               criterion=_Criterion(self.claim,self.binding))
+                               criterion=_Criterion(self.claim,self.binding,self.provider))
 
 
 def _finish(store,snapshot,source):
@@ -178,14 +204,15 @@ def _finish(store,snapshot,source):
     PackAdmission(store).admit_workflow_binding(pin)
     events=store.events(wid);snapshot=store.snapshot(wid)
     claim=_claim(_checkpoint(snapshot,events,count+2),workflow,pin,source)
-    binding,pack=_bindings()
-    CompletionAdmissionService(store=store,resolver=_Resolver(claim,binding,pack)).admit(claim,provider_ref=PROVIDER)
+    binding,pack=_bindings(accepted)
+    provider=DELIVERY_PROVIDER if accepted["schema"]==DELIVERY_SCHEMA else PROVIDER
+    CompletionAdmissionService(store=store,resolver=_Resolver(claim,binding,pack,provider)).admit(claim,provider_ref=provider)
     events=store.events(wid);snapshot=store.snapshot(wid)
     complete=_completion(snapshot,claim,events[-1],accepted)
     WorkCompletionAdmissionService(store).admit(complete)
 
 
-def accept_result(registry,wid,head,reason,*,approve,progress=lambda _:None,read=None):
+def accept_result(registry,wid,head,reason,*,approve,progress=lambda _:None,read=None,delivery=False):
     """Record an explicit owner decision, no chat dispatch, merge or remote write."""
     view=r.status(registry,wid)
     j.require(view["kind"]==nw.KIND,"NATIVE_ACCEPTANCE_KIND")
@@ -198,6 +225,11 @@ def accept_result(registry,wid,head,reason,*,approve,progress=lambda _:None,read
         with rt.owner(pilot):
             _,_,source,snapshot=nw._validated(pilot)
             j.require(source["publication"]["head"]==head,"NATIVE_ACCEPTANCE_HEAD")
+            if delivery:
+                j.require(reason==_delivery_reason(source),"NATIVE_DELIVERY_REASON")
+                if source["acceptance"] is None:
+                    from codexia_manual_agent.standalone_host import native_successor as ns
+                    ns.validate_origin(registry,job,r.safe_path(pc.location(job)),source["origin"])
             if source["acceptance"] is None:
                 j.require(source["current"],"NATIVE_ACCEPTANCE_NOT_CURRENT")
                 _eligible(source)
@@ -208,8 +240,8 @@ def accept_result(registry,wid,head,reason,*,approve,progress=lambda _:None,read
                 read=nd.GhRead(plan["repository"],plan["branch"]) if read is None else read
                 fresh=nf._current(plan,read,source["previous"])
                 j.require(nf._snapshot(fresh)==nf._snapshot(source["previous"]),"NATIVE_ACCEPTANCE_STALE")
-                body=_body(source,reason,datetime.now(UTC).isoformat())
-                progress("Accept this exact draft as satisfying this Work objective only. This does not merge, independently verify behavior, or authorize more work.")
+                body=_body(source,reason,datetime.now(UTC).isoformat(),delivery=delivery)
+                progress("Record delivery of the exact reviewable draft under the previously selected criterion; not product acceptance." if delivery else "Accept this exact draft as satisfying this Work objective only. This does not merge, independently verify behavior, or authorize more work.")
                 progress(j.canonical(dict(objective=job["identity"]["goal"],publication=source["publication"],reason=reason)))
                 approve()
                 j.require(nf._snapshot(nf._current(plan,read,source["previous"]))==body["observation"],
@@ -217,7 +249,18 @@ def accept_result(registry,wid,head,reason,*,approve,progress=lambda _:None,read
                 nd._save(root/FILENAME,body)
                 source=nw._source(registry,root)
             else:
-                j.require(source["acceptance"]["reason"]==reason,"NATIVE_ACCEPTANCE_CHANGED")
+                j.require(source["acceptance"]["reason"]==reason and
+                          (source["acceptance"]["schema"]==DELIVERY_SCHEMA)==delivery,"NATIVE_ACCEPTANCE_CHANGED")
                 store=rt.RuntimeStore(pilot/"work.sqlite3",existing=True)
             _finish(store,snapshot,source)
     return r.status(registry,wid)
+
+
+def accept_delivery(registry,wid,*,approve,progress=lambda _:None,read=None):
+    """Close a draft-delivery objective under its explicit originating policy."""
+    view=r.status(registry,wid)
+    j.require(view["kind"]==nw.KIND,"NATIVE_ACCEPTANCE_KIND")
+    source=nw._source(registry,view["activity"])
+    reason=_delivery_reason(source)
+    return accept_result(registry,wid,view["publication"]["head"],reason,
+                         approve=approve,progress=progress,read=read,delivery=True)

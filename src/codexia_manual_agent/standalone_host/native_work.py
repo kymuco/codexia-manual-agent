@@ -142,7 +142,8 @@ def _source(registry,activity):
     from codexia_manual_agent.standalone_host import native_completion as nc
     source["acceptance"]=nc.read_acceptance(source)
     if source["acceptance"] is not None:
-        source["refs"]+=(_ref(root,job,root/nc.FILENAME,"owner-acceptance"),)
+        kind="draft-delivery" if source["acceptance"]["schema"]==nc.DELIVERY_SCHEMA else "owner-acceptance"
+        source["refs"]+=(_ref(root,job,root/nc.FILENAME,kind),)
     return source
 
 
@@ -223,8 +224,11 @@ def inspect(root,*,timeline=False):
     if source["origin"] is not None:
         out.update({k:source["origin"][k] for k in ("predecessor_work_id","predecessor_completion_id","selection_sha256")})
     if source["acceptance"] is not None:
-        out.update(acceptance_basis="owner_attestation",independent_behavioral_verification=False,
-                   acceptance_reason=source["acceptance"]["reason"])
+        from codexia_manual_agent.standalone_host import native_completion as nc
+        delivery=source["acceptance"]["schema"]==nc.DELIVERY_SCHEMA
+        out.update(acceptance_basis="delegated_draft_delivery" if delivery else "owner_attestation",
+                   independent_behavioral_verification=False,acceptance_reason=source["acceptance"]["reason"])
+        if delivery:out.update(objective_kind="reviewable_draft_delivery",product_goal_verified=False)
     j.require(store.snapshot(s["work_id"])==snapshot,"NATIVE_WORK_CONCURRENT_OBSERVATION")
     if timeline:
         out["timeline"]=[dict(sequence=x.sequence,kind=x.kind,event_id=x.event_id,
