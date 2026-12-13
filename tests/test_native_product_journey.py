@@ -596,3 +596,76 @@ def test_successor_unknown_selection_fences_competing_activity(env,monkeypatch):
             approve=lambda:pytest.fail("approval"),progress=lambda _:None,read=read,
             client_for=lambda *a,**k:pytest.fail("dispatch"),follow_through_ci=True)
     assert len(selector.sends)==1 and not worker.sends and not api.writes
+
+
+def test_project_responsibility_delivers_draft_then_decides_whether_to_continue(env,monkeypatch):
+    import json
+    previous,old_chat,api,approvals,selector,worker,run,read=_successor_setup(env,monkeypatch)
+    original=selector.response_text
+    def choose(prompt):
+        data=json.loads(prompt.split("\nDATA:\n",1)[1])
+        binding=data.pop("binding")
+        assert data["delivery_policy"]=="reviewable-draft-v1"
+        if len(selector.sends)==1:
+            return original(prompt)
+        assert data["previous"]["publication"]["pr"]==8
+        assert data["previous"]["acceptance_basis"]=="delegated_draft_delivery"
+        assert data["previous"]["work_id"]!=previous["work_id"]
+        assert any(x["publication"]["pr"]==7 for x in data["earlier_deliveries"])
+        return j.canonical(dict(binding=binding,decision="stop",reason="Further drafts would duplicate pending changes.",goal=None))
+    selector.response_text=choose
+    out=ps.own_project(env[0],previous["work_id"],"Make the numerical helpers more dependable.",
+        approve=lambda:approvals.append(True),progress=lambda _:None,read=read,
+        selector_client_for=lambda *a,**k:selector,selector_canonical=selector.canonical,
+        client_for=lambda *a,**k:worker,canonical=worker.canonical)
+    assert out["state"]=="project_quiescent" and not out["project_completed"]
+    assert len(approvals)==3 and len(selector.sends)==2 and len(worker.sends)==2
+    assert len(out["delivered"])==1 and len(r.ids(env[0]))==2
+    result=r.status(env[0],out["delivered"][0]["work_id"])
+    assert result["state"]=="completed" and result["goal_completed"]
+    assert result["acceptance_basis"]=="delegated_draft_delivery"
+    assert result["objective_kind"]=="reviewable_draft_delivery"
+    assert result["product_goal_verified"] is False and not result["independent_behavioral_verification"]
+    assert result["completion_id"] and result["publication"]["pr"]==8
+    assert "Deliver a reviewable isolated draft" in result["objective"]
+    assert r.status(env[0],previous["work_id"])==previous and not api.writes
+
+
+def test_non_delivery_work_cannot_be_closed_by_delegated_delivery_policy(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_completion as nc
+    linked,chat,api,approvals,feedback=_completion_ready(env,monkeypatch)
+    with pytest.raises(j.Blocked,match="NATIVE_DELIVERY_POLICY_REQUIRED"):
+        nc.accept_delivery(env[0],linked["work_id"],read=feedback.transport["read"],
+                           approve=lambda:pytest.fail("consent"))
+    assert r.status(env[0],linked["work_id"])==linked
+
+
+def test_responsibility_stops_on_material_attention_without_completing_new_work(env,monkeypatch):
+    previous,old_chat,api,approvals,selector,worker,run,read=_successor_setup(env,monkeypatch)
+    worker.judgment=lambda _: "CODEXIA_JUDGMENT: "+j.canonical(dict(
+        decision="attention",head=api.new_head,reason="Product decision needed.",
+        next="Choose whether to reject unsupported inputs. Recommend rejection."))
+    out=ps.own_project(env[0],previous["work_id"],"Make the numerical helpers more dependable.",
+        approve=lambda:approvals.append(True),progress=lambda _:None,read=read,
+        selector_client_for=lambda *a,**k:selector,selector_canonical=selector.canonical,
+        client_for=lambda *a,**k:worker,canonical=worker.canonical)
+    assert out["state"]=="model_requests_attention" and not out["project_completed"]
+    assert out["delivered"]==[] and len(approvals)==3 and len(selector.sends)==1
+    assert r.status(env[0],out["work_id"])["state"]=="active" and not api.writes
+
+
+def test_delivery_completion_recovers_without_false_owner_attestation(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_completion as nc
+    from codexia_manual_agent.completion_core import WorkCompletionAdmissionService
+    previous,old_chat,api,approvals,selector,worker,run,read=_successor_setup(env,monkeypatch)
+    out=run(draft_delivery=True)
+    wid=out["work_id"]
+    with monkeypatch.context() as m:
+        def lost(*a,**k):raise RuntimeError("interrupted delivery")
+        m.setattr(WorkCompletionAdmissionService,"admit",lost)
+        with pytest.raises(RuntimeError,match="interrupted delivery"):
+            nc.accept_delivery(env[0],wid,read=read,approve=lambda:None)
+    assert r.status(env[0],wid)["observed_phase"]=="native_acceptance_pending"
+    result=nc.accept_delivery(env[0],wid,read=read,approve=lambda:pytest.fail("duplicate approval"))
+    assert result["state"]=="completed" and result["acceptance_basis"]=="delegated_draft_delivery"
+    assert not result["product_goal_verified"] and len(worker.sends)==2
