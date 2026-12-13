@@ -112,3 +112,66 @@ def test_native_registration_cannot_cross_registry(env,monkeypatch):
         r.register(other,rec["root"],rec["session_sha256"])
     assert r.ids(other)==[] and r.ids(registry)==[out["work_id"]]
     assert len(chat.sends)==len(approvals)==1 and not api.writes
+
+
+def test_observer_reports_unconsumed_evidence_without_model_or_round(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_feedback as nf
+    original,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    linked=nw.link_project(registry,req["repository"])
+    first=nw.observe_registered(registry,linked["work_id"],read=feedback.transport["read"])
+    assert first["state"]=="feedback_approval_required"
+    assert first["outer_feedback_requests"]==0 and first["github_writes"]==0
+    assert first["work_id"]==linked["work_id"] and not first["goal_completed"]
+    assert not (Path(original["activity"])/"feedback-v1").exists()
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
+    feedback()
+    assert r.status(registry,linked["work_id"])["observed_phase"]=="native_evidence_pending"
+    second=nw.observe_registered(registry,linked["work_id"],read=feedback.transport["read"])
+    assert second["state"]=="awaiting_new_evidence"
+    assert second["outer_feedback_requests"]==0 and second["evidence_count"]==4
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_observer_never_replays_pending_native_turn(env,monkeypatch):
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    linked=nw.link_project(registry,req["repository"])
+    chat.mode="lost"
+    with pytest.raises(Exception):
+        feedback()
+    out=nw.observe_registered(registry,linked["work_id"],read=lambda _:pytest.fail("unnecessary remote read"))
+    assert out["state"]=="feedback_recovery_required"
+    assert out["outer_feedback_requests"]==0 and out["github_writes"]==0
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_existing_host_native_observation_loop_never_ticks_managed_work(env,monkeypatch):
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    linked=nw.link_project(registry,req["repository"])
+    monkeypatch.setattr(nd,"GhRead",lambda *_:feedback.transport["read"])
+    host=product_service.ProductService().host
+    monkeypatch.setattr(host,"sweep",lambda *a,**k:pytest.fail("managed effects"))
+    rows=[]
+    host.serve(registry,sweeps=2,poll_seconds=30,native_observation_only=True,
+               emit=rows.append,sleep=lambda _:None)
+    assert len(rows)==2
+    for row in rows:
+        assert row["mode"]=="native-observation-only"
+        assert row["works"][0]["work_id"]==linked["work_id"]
+        assert row["works"][0]["state"]=="feedback_approval_required"
+        assert row["works"][0]["outer_feedback_requests"]==0
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
+    with pytest.raises(j.Blocked,match="NATIVE_OBSERVER_BOUNDS"):
+        host.serve(registry,sweeps=121,poll_seconds=30,native_observation_only=True,
+                   emit=rows.append,sleep=lambda _:None)
+
+
+def test_observer_rejects_unexpected_frontier_without_send(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_feedback as nf
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    with pytest.raises(j.Blocked,match="PROJECT_ACTIVITY_CHANGED"):
+        nf.advance_project(env[0],env[2]["repository"],observe_only=True,
+                           expected_activity="different-activity",**feedback.transport)
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
