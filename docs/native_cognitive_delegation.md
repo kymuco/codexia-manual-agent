@@ -348,8 +348,11 @@ The local receipt is imported automatically after validating request identity
 and the stored SSH observation, using the same native evidence and feedback.
 No automatic GitHub write, model dispatch, merge or semantic completion.
 
-The test suite uses an in-process protocol exchange and real Docker fixtures
-in CI, not an actual SSH server connection. A successful SSH channel checks
+The test suite uses an in-process protocol exchange and real Docker fixtures,
+plus an opt-in disposable loopback sshd fixture on CI hosts with OpenSSH.
+The loopback fixture checks real host-key verification, the restricted command,
+execution and receipt observation. Its results do not establish deployment on
+separate devices; check the exact CI log for whether the fixture ran. A successful SSH channel checks
 host identity under the operator's known_hosts trust; it does not attest
 worker code, machine integrity, or independent test meaning. The source
 capsule may contain sensitive data even when GitHub is public; review before

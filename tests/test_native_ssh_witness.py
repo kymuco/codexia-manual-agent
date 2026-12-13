@@ -147,3 +147,97 @@ def test_real_ssh_protocol_worker_container(env,monkeypatch,tmp_path):
     assert "FAILED (failures=1)" in out["comparison"]["before"]["output"]
     assert "OK" in out["comparison"]["after"]["output"]
     assert out["evidence_count"]==3 and not api.writes
+
+
+def test_real_ssh_loopback_worker(env,monkeypatch,tmp_path):
+    """Opt-in disposable loopback sshd; no machine-wide SSH configuration."""
+    import getpass
+    import shlex
+    import shutil
+    import socket
+    import subprocess
+    import sys
+    import time
+    from codexia_manual_agent.standalone_host import native_ssh_witness as sw
+
+    if os.environ.get("CODEXIA_TEST_SSH_LOOPBACK")!="1":
+        pytest.skip("Opt-in loopback SSH fixture required")
+    image=os.environ["CODEXIA_TEST_IMAGE_ID"]
+    sshd=shutil.which("sshd") or "/usr/sbin/sshd"
+    assert Path(sshd).is_file() and shutil.which("ssh") and shutil.which("ssh-keygen")
+    assert os.name=="posix" and os.getuid()!=0
+    user=getpass.getuser()
+    linked,chat,api,approvals,feedback,*_=setup(env,monkeypatch)
+    rid=nv.nd._read(Path(linked["activity"])/"plan.json")["repository_id"]
+    state=tmp_path/"loopback-state";state.mkdir()
+    fixture=tmp_path/"ssh";fixture.mkdir(mode=0o700)
+    host=fixture/"host";identity=fixture/"identity";wrong=fixture/"wrong"
+    for key in (host,identity,wrong):
+        subprocess.run(["ssh-keygen","-q","-t","ed25519","-N","","-f",str(key)],check=True)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+    known=fixture/"known hosts"
+    known.write_text(f"[127.0.0.1]:{port} "+host.with_suffix(".pub").read_text(),
+                     encoding="utf-8")
+    bad=fixture/"wrong hosts"
+    bad.write_text(f"[127.0.0.1]:{port} "+wrong.with_suffix(".pub").read_text(),
+                   encoding="utf-8")
+    fixed=shlex.join([sys.executable,"-I","-m",
+        "codexia_manual_agent.standalone_host.native_ssh_witness",
+        "--state",str(state),"--repository",env[2]["repository"],
+        "--repository-id",str(rid),"--image",image])
+    assert '"' not in fixed and "\n" not in fixed
+    authorized=fixture/"authorized_keys"
+    authorized.write_text('restrict,command="'+fixed+'" '+identity.with_suffix(".pub").read_text(),
+                          encoding="utf-8")
+    authorized.chmod(0o600)
+    config=fixture/"sshd_config"
+    config.write_text("\n".join([
+        "ListenAddress 127.0.0.1",f"Port {port}",f"HostKey {host}",
+        f"PidFile {fixture/'pid'}",f"AuthorizedKeysFile {authorized}",
+        f"AllowUsers {user}","PermitRootLogin no","PasswordAuthentication no",
+        "KbdInteractiveAuthentication no","PubkeyAuthentication yes",
+        "AuthenticationMethods publickey","PermitEmptyPasswords no",
+        "DisableForwarding yes","PermitTTY no","StrictModes no","UsePAM yes",
+        "LogLevel ERROR",""
+    ]),encoding="utf-8")
+    # StrictModes=no applies only to this disposable /tmp fixture. The server
+    # is loopback-only, time-bounded, and uses only ephemeral test keys.
+    subprocess.run(["sudo","-n",sshd,"-t","-f",str(config)],check=True)
+    with (fixture/"sshd.log").open("wb") as log:
+        server=subprocess.Popen(["sudo","-n","timeout","300s",sshd,"-D","-e","-f",str(config)],
+                                stdout=log,stderr=log)
+        try:
+            for _ in range(100):
+                assert server.poll() is None,"loopback sshd exited"
+                try:
+                    with socket.create_connection(("127.0.0.1",port),timeout=.1):break
+                except OSError:time.sleep(.05)
+            else:pytest.fail("loopback sshd did not listen")
+            values=dict(schema=sw.PROFILE,host="127.0.0.1",user=user,port=port,
+                        known_hosts=str(known),identity_file=str(identity))
+            ssh=sw.Transport(sw.Profile(values))
+            # Inspect real OpenSSH configuration without connecting.
+            effective=subprocess.run([*ssh.profile.argv("ssh")[:1],"-G",
+                                       *ssh.profile.argv("ssh")[1:]],
+                                      check=True,capture_output=True,text=True).stdout
+            assert "stricthostkeychecking true" in effective or "stricthostkeychecking yes" in effective
+            assert str(known) in effective
+            monkeypatch.setattr(ae,"run_container",lambda *a:pytest.fail("controller Docker"))
+            result=transport(env,linked,feedback,ssh,image=image)
+            assert result["comparison"]["transition"]=="exit_1_to_0",result
+            assert "FAILED (failures=1)" in result["comparison"]["before"]["output"]
+            assert "OK" in result["comparison"]["after"]["output"]
+            root=Path(linked["activity"])/"verification-v1"/"0000"
+            request=rw.read_request(root/"remote-request.json")
+            receipt=ssh.transfer("observe",request)
+            assert receipt==rw.read_receipt(root/"remote-receipt.json")
+            assert len(list(state.iterdir()))==1
+            with pytest.raises(j.Blocked,match="SSH_OUTCOME_UNKNOWN"):
+                sw.Transport(sw.Profile(dict(values,known_hosts=str(bad)))).transfer("observe",request)
+            assert result["evidence_count"]==3 and not api.writes and len(chat.sends)==1
+        finally:
+            server.terminate()
+            try:server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill();server.wait(timeout=5)
