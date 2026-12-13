@@ -68,6 +68,12 @@ def _source(registry,activity):
               "NATIVE_WORK_SCOPE_CHANGED")
     refs=[_ref(root,job,root/"native-turn"/"receipt.json","chat-receipt"),
           _ref(root,job,root/"result.json","draft-observation")]
+    from codexia_manual_agent.standalone_host import native_review as nr
+    completed_rounds=0
+    unfinished=False
+    review=nr.read_review(root,job,previous,receipt,0)
+    if review is not None:
+        refs.append(_ref(root,job,nr.path_for(root,0),"independent-review"))
     folder=root/"feedback-v1"
     pending=False
     if cp._exists(folder):
@@ -77,6 +83,7 @@ def _source(registry,activity):
             for i,path in enumerate(entries,1)),"NATIVE_WORK_FEEDBACK_HISTORY")
         for i,path in enumerate(entries,1):
             if not cp._exists(path/"result.json"):
+                unfinished=True
                 j.require(i==len(entries),"NATIVE_WORK_FEEDBACK_GAP")
                 if cp._exists(path/"round.json"):
                     record=nd._read(path/"round.json")
@@ -100,7 +107,18 @@ def _source(registry,activity):
             previous=out["observation"]
             refs.extend((_ref(root,job,path/"turn"/"receipt.json","chat-receipt"),
                          _ref(root,job,path/"result.json","draft-observation")))
+            completed_rounds=i
+            review=nr.read_review(root,job,previous,receipt,i)
+            if review is not None:
+                refs.append(_ref(root,job,nr.path_for(root,i),"independent-review"))
+    review_dir=root/"review-v1"
+    if cp._exists(review_dir):
+        allowed={nr.path_for(root,i).name for i in range(completed_rounds+1)}
+        j.require(all(p.name in allowed and r.safe_path(p).is_file()
+                      for p in r.safe_path(review_dir).iterdir()),"NATIVE_REVIEW_HISTORY")
     return dict(job=job,root=root,registry=registry,anchor=initial_anchor,refs=tuple(refs),
+                previous=previous,receipt=receipt,completed_rounds=completed_rounds,
+                review=review,unfinished=unfinished,
                 publication=previous["publication"],ci=previous["ci"],pending=pending,
                 current=history[-1][0]==claim)
 
@@ -168,7 +186,7 @@ def inspect(root,*,timeline=False):
              observed_phase=phase,completion_id=None,attention_id=None,
              grant_admitted=False,revoked=None,goal_completed=False,provider_scope_enforced=False,
              historical_observation=True,publication=source["publication"],ci=source["ci"],
-             evidence_count=len(refs),feedback_rounds=max(0,len(refs)//2-1),
+             evidence_count=len(refs),feedback_rounds=max(0,sum(x.evidence_kind=="codexia.native.chat-receipt.v1" for x in refs)-1),
              source_evidence_count=len(source["refs"]),roles=0,capabilities=0,
              pending_intents=[],pending_post_intents=[],role_handoffs_unresolved=[],
              capability_handoffs_unresolved=[])

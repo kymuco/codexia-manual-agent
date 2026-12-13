@@ -298,8 +298,10 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
         # have been consumed. A historical success is not a fresh observation.
         read=nd.GhRead(repository,plan["branch"]) if read is None else read
         observed=_current(plan,read,previous)
+        from codexia_manual_agent.standalone_host import native_review as nr
+        review=nr.read_review(root,job,previous,receipt,len(records))
         return dict(common,state="frontier_observed",round=len(records)+1,
-                    observation=_snapshot(observed),records=records)
+                    observation=_snapshot(observed),records=records,review=review)
 
 
 def advance_project(registry,repository,*,evidence="",evidence_head=None,approve,progress,
@@ -350,6 +352,11 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
         snapshot=frontier["observation"]
         head=snapshot["publication"]["head"]
         j.require(not evidence or evidence_head==head,"PROJECT_EVIDENCE_HEAD")
+        review=frontier["review"]
+        if not evidence and review is not None and review["observation"]==snapshot:
+            return dict(state="ready_for_human_review",repository=repository,goal=frontier["goal"],
+                        activity=frontier["activity"],publication=snapshot["publication"],
+                        review=review["verification"],goal_completed=False,outer_feedback_requests=0)
         records=frontier["records"]
         ci_seen=any(row["observation"]==snapshot for row in records)
         operator_seen=not evidence or any(

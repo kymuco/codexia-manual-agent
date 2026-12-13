@@ -36,6 +36,7 @@ def add_parser(subparsers):
     execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
     p=command('link-native');p.add_argument('--repository',required=True,help='Record the current native activity in canonical Work history without execution authority')
+    p=command('review',work=True);p.add_argument('--verification',type=Path,required=True,help='Owner-selected exact independent verifier and target descriptor')
     p=command('advance');p.add_argument('--repository',required=True,help='Continue the current native project activity when new evidence exists')
     p.add_argument('--evidence',default='',help='Additional operator observations; requires exact evidence HEAD')
     p.add_argument('--evidence-head',help='Commit SHA to which the additional evidence applies')
@@ -99,6 +100,11 @@ def dispatch(x,service):
     if action=='link-native':
         from codexia_manual_agent.standalone_host import native_work as nw
         return nw.link_project(x.registry,x.repository)
+    if action=='review':
+        from codexia_manual_agent.standalone_host import native_review as nr
+        return nr.record_review(x.registry,x.work,rt.read_json(x.verification),
+                                approve=lambda:confirm('READY FOR REVIEW'),
+                                progress=lambda msg:print(msg,file=sys.stderr,flush=True))
     if action=='advance':
         from codexia_manual_agent.standalone_host import native_feedback as nf
         return nf.advance_project(x.registry,x.repository,evidence=x.evidence,evidence_head=x.evidence_head,
