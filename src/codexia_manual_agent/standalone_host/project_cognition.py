@@ -163,6 +163,15 @@ def reserve(path,job,repository_id):
         value=_settlement(prior,"result" if has_result else "stop")
         rt.write_new(path/f"{prior['sequence']:012d}.settled.json",value)
         project,records,previous,last=_history(path,job)
+    # A native continuation has its own immutable round receipts. Do not let
+    # another activity replace an approved but unsettled continuation.
+    if records:
+        prior_root=r.safe_path(_job_root(records[-1][0]["identity"]))
+        feedback=prior_root/"feedback-v1"
+        if cp._exists(feedback):
+            for path in r.safe_path(feedback).iterdir():
+                if cp._exists(path/"approval.json"):
+                    j.require(cp._exists(path/"result.json"),"NATIVE_FEEDBACK_PENDING")
     sequence=len(records)+1
     claim=u.seal(dict(project_sha256=project["sha256"],sequence=sequence,identity=ident,
                       job_sha256=job["sha256"],previous=previous,prior_settlement=last))

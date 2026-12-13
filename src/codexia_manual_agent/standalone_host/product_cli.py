@@ -35,6 +35,9 @@ def add_parser(subparsers):
     execution.add_argument('--remote',action='store_true',help='Develop and publish an exact draft without local code execution; observe repository CI')
     execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
+    p=command('feedback');p.add_argument('--activity',type=Path,required=True,help='Existing native delegation activity returned by delegate')
+    p.add_argument('--round',type=int,default=1,help='Explicit continuation round; repeat it to observe, not resend')
+    p.add_argument('--evidence',default='',help='Additional operator observations, not new authority')
     p=command('workspace');p.add_argument('--repository',required=True);p.add_argument('--auth-file',type=Path,required=True)
     p.add_argument('goal');p.add_argument('--attempt',default='workspace',help='Stable candidate activity label')
     p.add_argument('--runner-image',help='Optional trusted local Linux Python image ID (sha256:...) for isolated tests')
@@ -87,6 +90,11 @@ def dispatch(x,service):
         return delegate(x.registry,rt.read_json(x.profile),x.goal,service=service,
                         approve=lambda:confirm('START'),attempt=x.attempt,
                         progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+    if action=='feedback':
+        from codexia_manual_agent.standalone_host import native_feedback as nf
+        return nf.continue_activity(x.registry,x.activity,round=x.round,evidence=x.evidence,
+                                    approve=lambda:confirm('START FEEDBACK'),
+                                    progress=lambda msg:print(msg,file=sys.stderr,flush=True))
     if action=='workspace':
         from codexia_manual_agent.standalone_host import semantic_discovery as sd, project_discovery as d
         auth=str(x.auth_file.absolute())
