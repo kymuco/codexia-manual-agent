@@ -15,7 +15,7 @@ from provider_witness import (
 )
 
 ITEMS=(Item("a","Ingredient A"),Item("b","Ingredient B"))
-SKUS=tuple(SKU("sku-"+x.id,x,x.name,Quantity(100,"g")) for x in ITEMS)
+SKUS=tuple(SKU("sku-"+x.id,x,"Ingredient "+x.id,Quantity(100,"g")) for x in ITEMS)
 CATALOG=CatalogSnapshot(SKUS,tuple(
     CatalogBinding(ExternalListingKey("globus-online-demo",listing.seller_id,
                                      listing.external_product_id),sku.id,listing.url)
