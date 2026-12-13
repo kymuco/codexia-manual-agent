@@ -64,6 +64,7 @@ def prepare(env,monkeypatch):
                                     evidence=evidence,**dict(transport,**kw))
     def new_activity():
         return nd.delegate(*args,attempt="other",login="owner",**transport)
+    feedback.transport=transport
     return original,chat,api,approvals,feedback,new_activity
 
 
@@ -183,3 +184,68 @@ def test_cli_feedback_dispatches_without_new_goal(monkeypatch):
     monkeypatch.setattr(nf,"continue_activity",lambda *a,**k:got.append((a,k)) or {"state":"test"})
     assert cli.dispatch(args,SimpleNamespace())=={"state":"test"}
     assert got[0][1]["round"]==2 and got[0][1]["evidence"]=="observed facts"
+
+
+def test_project_advance_uses_current_activity_and_quiesces(env,monkeypatch):
+    original,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    args=(env[0],env[2]["repository"])
+    first=nf.advance_project(*args,**feedback.transport)
+    assert first["state"]=="feedback_observed"
+    assert first["conversation_id"]==original["conversation_id"]
+    idle=nf.advance_project(*args,**feedback.transport)
+    assert idle["state"]=="awaiting_new_evidence"
+    assert idle["goal_completed"] is False
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_project_advance_new_evidence_is_bound_and_deduplicated(env,monkeypatch):
+    original,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    args=(env[0],env[2]["repository"])
+    nf.advance_project(*args,**feedback.transport)
+    with pytest.raises(j.Blocked,match="PROJECT_EVIDENCE_HEAD"):
+        nf.advance_project(*args,evidence="new witness",evidence_head="0"*40,**feedback.transport)
+    result=nf.advance_project(*args,evidence="new witness",evidence_head=original["publication"]["head"],**feedback.transport)
+    assert result["round"]==2 and result["state"]=="feedback_observed"
+    again=nf.advance_project(*args,evidence="new witness",evidence_head=original["publication"]["head"],**feedback.transport)
+    assert again["state"]=="awaiting_new_evidence"
+    assert len(chat.sends)==len(approvals)==3 and not api.writes
+
+
+def test_project_advance_resumes_unknown_without_asking_or_resending(env,monkeypatch):
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    args=(env[0],env[2]["repository"])
+    chat.mode="lost"
+    with pytest.raises(Exception):
+        nf.advance_project(*args,**feedback.transport)
+    chat.mode="normal"
+    out=nf.advance_project(*args,**feedback.transport)
+    assert out["state"]=="feedback_outcome_unknown"
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_project_advance_new_ci_after_revision_is_new_evidence(env,monkeypatch):
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    args=(env[0],env[2]["repository"])
+    original=chat.response_text
+    def revise(prompt):
+        api.new_head="9"*40
+        api.new_tree="7"*40
+        api.next_tree["src/math.py"]["sha"]="6"*40
+        api.refs[api.pr["head"]["ref"]]=api.new_head
+        api.pr["head"]["sha"]=api.new_head
+        return original(prompt)
+    chat.response_text=revise
+    first=nf.advance_project(*args,**feedback.transport)
+    assert first["state"]=="feedback_observed" and not first["prior_tree_unchanged"]
+    chat.response_text=original
+    second=nf.advance_project(*args,**feedback.transport)
+    assert second["state"]=="feedback_observed" and second["round"]==2
+    assert nf.advance_project(*args,**feedback.transport)["state"]=="awaiting_new_evidence"
+    assert len(chat.sends)==len(approvals)==3 and not api.writes
+
+
+def test_project_advance_missing_project_does_not_create_activity(env,monkeypatch):
+    called=[]
+    out=nf.advance_project(env[0],"example/missing",approve=lambda:called.append("approve"),
+                           progress=lambda _:None,read=lambda _:pytest.fail("network"))
+    assert out["state"]=="no_native_activity" and not called
