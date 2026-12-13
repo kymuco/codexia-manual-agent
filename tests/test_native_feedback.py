@@ -130,6 +130,16 @@ def test_decline_or_changed_base_prevents_send(env,monkeypatch):
     assert len(chat.sends)==1 and not api.writes
 
 
+def test_moved_existing_draft_prevents_feedback(env,monkeypatch):
+    _,chat,api,_,feedback,_=prepare(env,monkeypatch)
+    api.new_head="9"*40
+    api.refs[api.pr["head"]["ref"]]=api.new_head
+    api.pr["head"]["sha"]=api.new_head
+    with pytest.raises(j.Blocked,match="FEEDBACK_DRAFT_MOVED"):
+        feedback()
+    assert len(chat.sends)==1 and not api.writes
+
+
 def test_round_gap_rejected_before_send(env,monkeypatch):
     _,chat,api,_,feedback,_=prepare(env,monkeypatch)
     with pytest.raises(j.Blocked):

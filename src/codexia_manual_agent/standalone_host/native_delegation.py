@@ -208,6 +208,7 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
                 saved=_read(root/"result.json")
                 pc.settle(project,job,"result")
                 return dict(saved["result"],historical=True)
+            pc.guard_feedback(project,job)
             approval=dict(plan_sha256=plan["sha256"],decision="START NATIVE")
             if cp._exists(root/"approval.json"):
                 j.require(_read(root/"approval.json")==u.seal(approval),"NATIVE_APPROVAL_CHANGED")

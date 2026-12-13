@@ -165,18 +165,30 @@ def reserve(path,job,repository_id):
         project,records,previous,last=_history(path,job)
     # A native continuation has its own immutable round receipts. Do not let
     # another activity replace an approved but unsettled continuation.
-    if records:
-        prior_root=r.safe_path(_job_root(records[-1][0]["identity"]))
-        feedback=prior_root/"feedback-v1"
-        if cp._exists(feedback):
-            for path in r.safe_path(feedback).iterdir():
-                if cp._exists(path/"approval.json"):
-                    j.require(cp._exists(path/"result.json"),"NATIVE_FEEDBACK_PENDING")
+    _guard_feedback(records,job)
     sequence=len(records)+1
     claim=u.seal(dict(project_sha256=project["sha256"],sequence=sequence,identity=ident,
                       job_sha256=job["sha256"],previous=previous,prior_settlement=last))
     rt.write_new(path/f"{sequence:012d}.claim.json",claim)
     return claim
+
+
+def _guard_feedback(records,job):
+    if not records or records[-1][0]["job_sha256"]==job["sha256"]:
+        return
+    prior_root=r.safe_path(_job_root(records[-1][0]["identity"]))
+    feedback=prior_root/"feedback-v1"
+    if cp._exists(feedback):
+        for path in r.safe_path(feedback).iterdir():
+            if cp._exists(path/"approval.json"):
+                j.require(cp._exists(path/"result.json"),"NATIVE_FEEDBACK_PENDING")
+
+
+def guard_feedback(path,job):
+    """Check an earlier approved continuation before requesting new approval."""
+    if cp._exists(path/"project.json"):
+        _,records,_,_=_history(path,job)
+        _guard_feedback(records,job)
 
 
 def pending(job):
