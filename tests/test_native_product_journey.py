@@ -8,11 +8,13 @@ from test_dw92c_admission import env
 from test_native_feedback import prepare
 from test_native_research import Reviewer
 from test_native_verification import IMAGE
+from test_semantic_discovery import add_dependency
 from test_native_work_link import _verification_fixture
 
 
 def test_one_intention_runs_native_research_and_feedback_without_stage_commands(env,monkeypatch):
     reviewer=Reviewer()
+    add_dependency(env[3],"other.py",b"VALUE=1\n")
     runs=[];results=[]
     def worker(image,name,runner,target,snapshot):
         runs.append(snapshot["variant"])
