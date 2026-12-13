@@ -222,6 +222,8 @@ def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
                               ("round.json","approval.json","turn/intent.json",
                                "turn/claimed.json","turn/receipt.json")),
                           "FEEDBACK_RECEIPT_REQUIRED")
+            from codexia_manual_agent.standalone_host import native_completion as nc
+            j.require(not nc.frozen(root),"NATIVE_ACCEPTANCE_FROZEN")
             folder=cp._folder(root/"feedback-v1")
             for number in range(1,round):
                 path=folder/f"{number:04d}"
@@ -343,6 +345,12 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
         j.require(plan["job_sha256"]==job["sha256"] and plan["repository"]==repository
                   and plan["branch"]==nd._branch(job)
                   and previous["publication"]["branch"]==plan["branch"],"PROJECT_SCOPE_CHANGED")
+        from codexia_manual_agent.standalone_host import native_completion as nc
+        if nc.frozen(root):
+            from codexia_manual_agent.standalone_host import native_work as nw
+            view=r.status(registry,nw._work_id(job))
+            return dict(common,state="completed" if view["goal_completed"] else "native_acceptance_pending",
+                        completion_id=view["completion_id"]) | {"goal_completed":view["goal_completed"]}
         folder=root/"feedback-v1"
         entries=[]
         if cp._exists(folder):

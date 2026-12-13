@@ -200,6 +200,7 @@ def propose(registry,wid,*,approve,progress=lambda _:None,read=None,client_for=N
     u.check_settings(settings)
     with rt.owner(r.safe_path(pc.location(job))):
         source=nw._source(registry,root)
+        j.require(source["acceptance"] is None,"NATIVE_ACCEPTANCE_FROZEN")
         j.require(source["current"] and not source["pending"] and not source["unfinished"],
                   "NATIVE_RESEARCH_PENDING")
         previous,receipt,slot=(source[k] for k in ("previous","receipt","completed_rounds"))

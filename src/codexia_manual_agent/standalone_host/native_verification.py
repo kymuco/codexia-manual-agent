@@ -174,6 +174,7 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
     project=r.safe_path(pc.location(job))
     with rt.owner(project):
         source=nw._source(registry,root)
+        j.require(source["acceptance"] is None,"NATIVE_ACCEPTANCE_FROZEN")
         j.require(source["current"] and not source["pending"] and not source["unfinished"],
                   "NATIVE_VERIFY_PENDING")
         previous,receipt,slot=(source[k] for k in ("previous","receipt","completed_rounds"))

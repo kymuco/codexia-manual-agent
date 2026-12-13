@@ -127,11 +127,16 @@ def _source(registry,activity):
         allowed={nr.path_for(root,i).name for i in range(completed_rounds+1)}
         j.require(all(p.name in allowed and r.safe_path(p).is_file()
                       for p in r.safe_path(review_dir).iterdir()),"NATIVE_REVIEW_HISTORY")
-    return dict(job=job,root=root,registry=registry,anchor=initial_anchor,refs=tuple(refs),
+    source=dict(job=job,root=root,registry=registry,anchor=initial_anchor,refs=tuple(refs),
                 previous=previous,receipt=receipt,completed_rounds=completed_rounds,
                 review=review,unfinished=unfinished,latest_judgment=latest_judgment,
                 publication=previous["publication"],ci=previous["ci"],pending=pending,
                 current=history[-1][0]==claim)
+    from codexia_manual_agent.standalone_host import native_completion as nc
+    source["acceptance"]=nc.read_acceptance(source)
+    if source["acceptance"] is not None:
+        source["refs"]+=(_ref(root,job,root/nc.FILENAME,"owner-acceptance"),)
+    return source
 
 
 def _session(source,snapshot):
@@ -147,7 +152,7 @@ def _check_work(snapshot,job):
     j.require(snapshot.work.work_id==_work_id(job)
               and snapshot.work.ingress==_ingress(job)
               and snapshot.work.objective==job["identity"]["goal"]
-              and snapshot.state is WorkState.ACTIVE,"NATIVE_WORK_BINDING_CHANGED")
+              and snapshot.state in (WorkState.ACTIVE,WorkState.COMPLETED),"NATIVE_WORK_BINDING_CHANGED")
 
 
 def _validated(root):
@@ -177,31 +182,40 @@ def load_session(root):
 def _projection(store,snapshot,source):
     events=store.events(snapshot.work.work_id)
     refs=project_evidence_refs(events)
-    j.require(len(events)==len(refs)==snapshot.revision
+    j.require(len(events)==snapshot.revision
               and (events[-1].event_digest if events else None)==snapshot.last_event_digest
               and refs==source["refs"][:len(refs)] and len(refs)<=len(source["refs"]),
               "NATIVE_WORK_EVIDENCE_CHANGED")
+    from codexia_manual_agent.standalone_host import native_completion as nc
+    nc.validate_suffix(snapshot,events,refs,source)
     return events,refs
 
 
 def inspect(root,*,timeline=False):
     s,store,source,snapshot=_validated(root)
     events,refs=_projection(store,snapshot,source)
-    phase=("native_recovery_required" if source["pending"] else
+    from codexia_manual_agent.completion_core import project_work_completion
+    completion=project_work_completion(events)
+    phase=("native_completed" if completion is not None else
+           "native_acceptance_pending" if source["acceptance"] is not None else
+           "native_recovery_required" if source["pending"] else
            "native_evidence_pending" if len(refs)!=len(source["refs"]) else
            "native_observed" if source["current"] else "native_superseded")
     out=dict(work_id=s["work_id"],session_sha256=s["session_sha256"],kind=KIND,
              state=snapshot.state.value,revision=snapshot.revision,head_digest=snapshot.last_event_digest,
              repository=source["job"]["identity"]["repository"],activity=s["activity"],
              objective=snapshot.work.objective,objective_sha256=j.sha(snapshot.work.objective),
-             observed_phase=phase,completion_id=None,attention_id=None,
-             grant_admitted=False,revoked=None,goal_completed=False,provider_scope_enforced=False,
+             observed_phase=phase,completion_id=completion.completion_id if completion else None,attention_id=None,
+             grant_admitted=False,revoked=None,goal_completed=completion is not None,provider_scope_enforced=False,
              historical_observation=True,publication=source["publication"],ci=source["ci"],
              latest_judgment=source["latest_judgment"],
              evidence_count=len(refs),feedback_rounds=max(0,sum(x.evidence_kind=="codexia.native.chat-receipt.v1" for x in refs)-1),
              source_evidence_count=len(source["refs"]),roles=0,capabilities=0,
              pending_intents=[],pending_post_intents=[],role_handoffs_unresolved=[],
              capability_handoffs_unresolved=[])
+    if source["acceptance"] is not None:
+        out.update(acceptance_basis="owner_attestation",independent_behavioral_verification=False,
+                   acceptance_reason=source["acceptance"]["reason"])
     j.require(store.snapshot(s["work_id"])==snapshot,"NATIVE_WORK_CONCURRENT_OBSERVATION")
     if timeline:
         out["timeline"]=[dict(sequence=x.sequence,kind=x.kind,event_id=x.event_id,
@@ -282,6 +296,9 @@ def observe_registered(registry,wid,*,read=None):
     common=dict(work_id=wid,repository=view["repository"],evidence_count=view["evidence_count"],
                 goal_completed=False,outer_feedback_requests=0,github_writes=0,
                 provider_scope_enforced=False)
+    if view["observed_phase"] in ("native_completed","native_acceptance_pending"):
+        return dict(common,state="completed" if view["goal_completed"] else "native_acceptance_pending",
+                    **{"completion_id":view["completion_id"]}) | {"goal_completed":view["goal_completed"]}
     if view["observed_phase"]=="native_superseded":
         return dict(common,state="native_superseded")
     def denied(*args,**kwargs):

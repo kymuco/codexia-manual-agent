@@ -177,6 +177,11 @@ def _guard_feedback(records,job):
     if not records or records[-1][0]["job_sha256"]==job["sha256"]:
         return
     prior_root=r.safe_path(_job_root(records[-1][0]["identity"]))
+    if cp._exists(prior_root/"completion-acceptance.json"):
+        from codexia_manual_agent.standalone_host import native_work as nw
+        prior_job=_read(prior_root/"job.json")
+        j.require(r.status(job["identity"]["registry"],nw._work_id(prior_job))["state"]=="completed",
+                  "NATIVE_ACCEPTANCE_PENDING")
     feedback=prior_root/"feedback-v1"
     if cp._exists(feedback):
         for path in r.safe_path(feedback).iterdir():

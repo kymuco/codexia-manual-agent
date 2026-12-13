@@ -126,7 +126,7 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
             extra.update(verification_mode="github-ci-only",independent_behavioral_verification=False)
             if "judgment" in extra.get("observation",{}):extra["judgment"]=extra["observation"]["judgment"]
         return dict(state=state,delegation=initial,work=current,work_id=wid,
-                    publication=current["publication"],goal_completed=False,
+                    publication=current["publication"],goal_completed=current["goal_completed"],
                     provider_scope_enforced=False,**extra)
     observed=observe()
     # A restarted foreground journey may already own an approved response
@@ -203,6 +203,7 @@ def resume_native(registry,wid,*,approve,progress,read=None,client_for=None,cano
     from codexia_manual_agent.standalone_host import native_work as nw, native_delegation as nd
     view=r.status(registry,wid)
     j.require(view["kind"]==nw.KIND,"PRODUCT_RESUME_NATIVE_ONLY")
+    if view["goal_completed"]:return view
     source=nw._source(registry,view["activity"])
     j.require(source["current"] and nw._work_id(source["job"])==wid,
               "PRODUCT_RESUME_NOT_CURRENT")

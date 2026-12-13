@@ -189,6 +189,7 @@ def record_review(registry,wid,spec,*,approve,read=None,verifier_read=None,progr
     project=r.safe_path(pc.location(job))
     with rt.owner(project):
         source=nw._source(registry,root)
+        j.require(source["acceptance"] is None,"NATIVE_ACCEPTANCE_FROZEN")
         j.require(source["current"] and not source["pending"] and not source["unfinished"],
                   "NATIVE_REVIEW_PENDING")
         previous=source["previous"]

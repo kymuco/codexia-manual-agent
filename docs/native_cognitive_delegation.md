@@ -435,3 +435,26 @@ fenced. New model effects require RESUME WORK once in the new invocation.
 The latest explicit model judgment appears in Work status as a historical
 observation, not a canonical terminal transition. A recommendation for
 review still requires appropriate evidence and completion admission.
+
+
+## Explicit acceptance of one native Work
+
+A model review recommendation is not completion. When the owner actually
+accepts the specific result as satisfying the original Work objective,
+`runtime accept-native --registry REG --work WORK_ID --head EXACT_HEAD --reason "why the result satisfies the objective"`
+records one exact acceptance after ACCEPT WORK confirmation. The current
+draft and its successful observed CI must match the saved frontier. Either
+an exact model review recommendation or existing owner-selected independent
+review record is needed. Pending feedback/research/verification blocks
+acceptance. The criterion is explicit owner attestation, not automatic
+semantic verification. An acceptance workflow and Pack start at acceptance,
+not retroactively during earlier native development. Gen2 CompletionClaim
+and WorkCompletion are admitted through existing core services. A durable
+acceptance freezes further native actions on that Work; an interrupted
+local completion can be resumed with the same acceptance arguments and
+no new confirmation. No GitHub writes, merge, new Work, or project grant.
+Completion is historical for the accepted revision, not proof that the
+repository or its branch can never change externally. A broad ongoing
+project objective must not be accepted merely because one improvement
+is ready. Project-level delegation and autonomous successors are not
+admitted by this operation.
