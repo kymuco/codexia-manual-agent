@@ -127,3 +127,28 @@ def test_real_native_verification(env,monkeypatch):
     assert "Ran 1 test" in comparison["after"]["output"]
     assert "OK" in comparison["after"]["output"]
     assert out["evidence_count"]==3 and not api.writes and len(chat.sends)==1
+
+
+def test_native_verification_supplies_next_feedback_without_manual_copy(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_feedback as nf
+    linked,chat,api,approvals,feedback,*_=setup(env,monkeypatch)
+    calls=[]
+    def run(image,name,runner,target,snapshot):
+        calls.append(snapshot["variant"])
+        return dict(status="completed",returncode=1 if len(calls)==1 else 0,
+                    output="distinct witness outcome",truncated=False)
+    result=invoke(env,linked,feedback,run)
+    observed=nw.observe_registered(env[0],linked["work_id"],read=feedback.transport["read"])
+    assert observed["state"]=="feedback_approval_required"
+    assert observed["independent_witness"]["transition"]=="exit_1_to_0"
+    assert observed["outer_feedback_requests"]==0 and len(chat.sends)==1
+    out=nf.advance_project(env[0],env[2]["repository"],**feedback.transport)
+    assert out["state"]=="feedback_observed"
+    assert "distinct witness outcome" in chat.sends[1][1]
+    assert result["comparison"]["selected_test_bytes_sha256"] in chat.sends[1][1]
+    assert "Host-observed differential witness" in chat.sends[1][1]
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+    assert nw.link_project(env[0],env[2]["repository"])["evidence_count"]==5
+    idle=nf.advance_project(env[0],env[2]["repository"],**feedback.transport)
+    assert idle["state"]=="awaiting_new_evidence" and len(chat.sends)==2
+    assert calls==["baseline","candidate"]
