@@ -206,3 +206,83 @@ def test_observer_settles_known_feedback_when_ci_finishes(env,monkeypatch):
     fresh=nw.observe_registered(registry,linked["work_id"],read=feedback.transport["read"])
     assert fresh["state"]=="feedback_approval_required"
     assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def _verification_fixture(view):
+    publication=view["publication"]
+    spec=dict(schema="codexia.native-review-verifier.v1",
+              target_repository=view["repository"],target_head=publication["head"],
+              target_tree=publication["tree"],verifier_repository="owner/verifier",
+              verifier_repository_id=456,verifier_commit="a"*40,workflow_id=99,
+              workflow_path=".github/workflows/witness.yml",run_id=20,job_id=21,
+              job_name="witness",step_name="Verify candidate")
+    run=dict(id=20,workflow_id=99,path=spec["workflow_path"],head_sha=spec["verifier_commit"],
+             event="push",run_attempt=1,actor=dict(login="owner"),triggering_actor=dict(login="owner"),
+             repository=dict(id=456),head_repository=dict(id=456),status="completed",conclusion="success")
+    job=dict(id=21,run_id=20,run_attempt=1,head_sha=spec["verifier_commit"],name="witness",
+             status="completed",conclusion="success",steps=[
+                 dict(name="Verify candidate",number=4,status="completed",conclusion="success")])
+    data={"user":dict(login="owner"),"repos/owner/verifier":dict(id=456,full_name="owner/verifier",private=False),
+          "repos/owner/verifier/actions/runs/20":run,
+          "repos/owner/verifier/actions/runs/20/jobs?per_page=100":dict(total_count=1,jobs=[job])}
+    return spec,data
+
+
+def test_review_evidence_preserves_work_and_quiesces_current_head(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_review as nr, native_feedback as nf
+    original,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    linked=nw.link_project(registry,req["repository"])
+    spec,data=_verification_fixture(linked)
+    review=nr.record_review(registry,linked["work_id"],spec,read=feedback.transport["read"],
+                            verifier_read=data.__getitem__,approve=lambda:None)
+    assert review["state"]=="ready_for_human_review" and not review["goal_completed"]
+    assert review["evidence_count"]==3 and review["feedback_rounds"]==0
+    assert r.status(registry,linked["work_id"])["evidence_count"]==3
+    out=nw.observe_registered(registry,linked["work_id"],read=feedback.transport["read"])
+    assert out["state"]=="ready_for_human_review" and out["outer_feedback_requests"]==0
+    out=nf.advance_project(registry,req["repository"],**feedback.transport)
+    assert out["state"]=="ready_for_human_review"
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
+    again=nr.record_review(registry,linked["work_id"],spec,read=feedback.transport["read"],
+                            verifier_read=data.__getitem__,approve=lambda:pytest.fail("duplicate approval"))
+    assert again["evidence_count"]==3
+    # Explicit new evidence can warrant continuation. Historical review evidence
+    # remains in the same append-only Work, and cannot pause the new frontier.
+    nf.advance_project(registry,req["repository"],evidence="New counterexample",
+                       evidence_head=spec["target_head"],**feedback.transport)
+    after=nw.link_project(registry,req["repository"])
+    assert after["evidence_count"]==5 and after["feedback_rounds"]==1
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_review_rejects_wrong_target_and_failed_verifier(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_review as nr
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    linked=nw.link_project(registry,req["repository"])
+    spec,data=_verification_fixture(linked)
+    def attempt(value):
+        return nr.record_review(registry,linked["work_id"],value,read=feedback.transport["read"],
+                                verifier_read=data.__getitem__,approve=lambda:pytest.fail("invalid verification"))
+    with pytest.raises(j.Blocked,match="NATIVE_REVIEW_TARGET"):
+        attempt(dict(spec,target_tree="b"*40))
+    data["repos/owner/verifier/actions/runs/20/jobs?per_page=100"]["jobs"][0]["steps"][0]["conclusion"]="failure"
+    with pytest.raises(j.Blocked,match="NATIVE_REVIEW_STEP"):
+        attempt(spec)
+    assert r.status(registry,linked["work_id"])["evidence_count"]==2
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
+
+
+def test_review_decline_does_not_record_or_send(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_review as nr
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    linked=nw.link_project(registry,req["repository"])
+    spec,data=_verification_fixture(linked)
+    def decline():raise j.Blocked("DECLINED")
+    with pytest.raises(j.Blocked,match="DECLINED"):
+        nr.record_review(registry,linked["work_id"],spec,read=feedback.transport["read"],
+                         verifier_read=data.__getitem__,approve=decline)
+    assert r.status(registry,linked["work_id"])["evidence_count"]==2
+    assert len(chat.sends)==len(approvals)==1 and not api.writes
