@@ -16,10 +16,14 @@ class Chat(ChatFixture):
         super().__init__()
         self.effect=effect
         self.parents=[]
+        self.judgment=None
     def response_text(self,prompt):
         if len(self.sends)==1:
             self.effect()
-        return "Keep the useful result; no unnecessary changes."
+        report="Keep the useful result; no unnecessary changes."
+        if "CODEXIA_JUDGMENT:" in prompt and self.judgment is not None:
+            return report+"\n"+self.judgment(len(self.sends)-1)
+        return report
     def send(self,prompt,**kw):
         assert kw["model"]=="gpt-6" and kw["reasoning_effort"]=="high"
         assert kw["verify_final_text"] is True
@@ -28,7 +32,7 @@ class Chat(ChatFixture):
         return super().send(prompt,**kw)
 
 
-def prepare(env,monkeypatch,*,candidate_bytes=None,start=None):
+def prepare(env,monkeypatch,*,candidate_bytes=None,start=None,judgment=None):
     registry,_,req,api,_=env
     monkeypatch.setattr(u,"check_settings",u.validate_settings)
     read=DiscoveryRead(api)
@@ -59,6 +63,11 @@ def prepare(env,monkeypatch,*,candidate_bytes=None,start=None):
             return [copy.deepcopy(api.pr)] if api.pr else []
         return read(endpoint)
     chat=Chat(effect)
+    def decide(number):
+        choice=judgment(number,api.refs[branch]) if judgment is not None else dict(
+            decision="review",head=api.refs[branch],reason="Ready for review.",next=None)
+        return "CODEXIA_JUDGMENT: "+j.canonical(choice) if type(choice) is dict else choice
+    chat.judgment=decide
     transport=dict(read=get,client_for=lambda *a,**k:chat,canonical=chat.canonical,
                    progress=lambda _:None,approve=lambda:approvals.append(True))
     begin=nd.delegate if start is None else start

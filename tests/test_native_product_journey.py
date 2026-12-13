@@ -182,7 +182,7 @@ def test_github_only_product_journey_without_local_runner(env,monkeypatch):
         return out["delegation"]
     _,chat,api,approvals,feedback,_=prepare(env,monkeypatch,start=start)
     out=results[0]
-    assert out["state"]=="awaiting_new_evidence"
+    assert out["state"]=="model_recommends_review"
     assert out["verification_mode"]=="github-ci-only"
     assert out["work"]["evidence_count"]==4 and out["work"]["feedback_rounds"]==1
     assert not out["goal_completed"] and not out["independent_behavioral_verification"]
@@ -203,3 +203,75 @@ def test_github_only_rejects_mixed_execution_before_any_effect(env):
             approve=lambda:pytest.fail("approval"),progress=lambda _:None,
             follow_through_ci=True,follow_through_image=IMAGE,
             read=lambda _:pytest.fail("read"))
+
+
+@pytest.mark.parametrize("decision,state,next_step",[
+    ("review","model_recommends_review",None),
+    ("stop","model_stopped",None),
+    ("attention","model_requests_attention","Should household semantics change? Recommendation: keep existing rules."),
+    ("blocked","model_reports_blocker",None),
+])
+def test_semantic_stop_is_not_work_completion(env,monkeypatch,decision,state,next_step):
+    from codexia_manual_agent.standalone_host import autonomous_execution as ae
+    monkeypatch.setattr(ae,"run_container",lambda *a:pytest.fail("local execution"))
+    results=[]
+    def start(*args,**kwargs):
+        out=ps.delegate_native(*args,**kwargs,follow_through_ci=True)
+        results.append(out)
+        return out["delegation"]
+    def judgment(number,head):
+        return dict(decision=decision,head=head,reason="Grounded decision.",next=next_step)
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch,start=start,judgment=judgment)
+    out=results[0]
+    assert out["state"]==state and out["judgment"]["decision"]==decision
+    assert out["work"]["state"]=="active" and not out["goal_completed"]
+    assert not out["independent_behavioral_verification"]
+    assert len(chat.sends)==2 and len(approvals)==1 and not api.writes
+    again=ps.delegate_native(env[0],env[2]["repository"],"Improve square.",
+        env[2]["transport"]["auth_file"],attempt="native-feedback-fixture",login="owner",
+        **dict(feedback.transport,approve=lambda:pytest.fail("unexpected approval")),
+        follow_through_ci=True)
+    assert again["state"]==state and len(chat.sends)==2
+    assert again["judgment"]==out["judgment"]
+
+
+def test_semantic_continuation_crosses_old_iteration_limits_even_without_new_ci(env,monkeypatch):
+    results=[]
+    def start(*args,**kwargs):
+        out=ps.delegate_native(*args,**kwargs,follow_through_ci=True)
+        results.append(out)
+        return out["delegation"]
+    def judgment(number,head):
+        if number==17:return dict(decision="review",head=head,reason="Adequate after investigation.",next=None)
+        return dict(decision="continue",head=head,reason=f"Distinct uncertainty {number}.",
+                    next=f"Investigate independent property {number} using native tools.")
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch,start=start,judgment=judgment)
+    out=results[0]
+    assert out["state"]=="model_recommends_review" and out["work"]["feedback_rounds"]==17
+    assert out["work"]["evidence_count"]==36
+    assert len(chat.sends)==18 and len(approvals)==1 and not api.writes
+    assert len({cid for cid,_ in chat.sends})==1
+    assert "Distinct uncertainty 16." in chat.sends[-1][1] or "Continue your previous work" in chat.sends[-1][1]
+    assert nw.observe_registered(env[0],out["work_id"],read=feedback.transport["read"])["state"]=="model_recommends_review"
+
+
+@pytest.mark.parametrize("mode,expected",[
+    ("missing","model_judgment_unavailable"),
+    ("wrong_head","model_judgment_unavailable"),
+    ("repeat","semantic_continuation_stalled"),
+])
+def test_semantic_invalid_or_exact_repeat_is_truthful_operational_pause(env,monkeypatch,mode,expected):
+    results=[]
+    def start(*args,**kwargs):
+        out=ps.delegate_native(*args,**kwargs,follow_through_ci=True)
+        results.append(out)
+        return out["delegation"]
+    def judgment(number,head):
+        if mode=="missing":return "No structured decision."
+        return dict(decision="continue",head="0"*40 if mode=="wrong_head" else head,
+                    reason="Investigate unresolved property.",next="Read the same evidence.")
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch,start=start,judgment=judgment)
+    out=results[0]
+    assert out["state"]==expected and not out["goal_completed"]
+    assert len(chat.sends)==(3 if mode=="repeat" else 2) and len(approvals)==1 and not api.writes
+    assert nw.observe_registered(env[0],out["work_id"],read=feedback.transport["read"])["state"]==expected
