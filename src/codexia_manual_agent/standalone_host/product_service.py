@@ -99,13 +99,15 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
     options=dict(attempt=attempt,login=login,approve=consent,progress=progress,
                  read=read,client_for=client_for,canonical=canonical)
     initial=nd.delegate(registry,repository,goal,auth_file,**options)
-    # An existing canonical turn is observed, never resubmitted. Bound polling
-    # so a foreground invocation returns if GitHub remains queued.
-    for _ in range(12):
-        if initial["state"]!="draft_ci_pending":break
+    # Pending CI is not a cognitive decision to stop. Observe the existing
+    # dispatch until settled, blocked or cancelled in the semantic route.
+    # Preserve the historical polling policy for explicitly legacy routes.
+    polls=0
+    while initial["state"]=="draft_ci_pending" and (follow_through_ci or polls<12):
         progress("Waiting for the existing draft's CI; no new developer request.")
         sleep(15)
         initial=nd.delegate(registry,repository,goal,auth_file,**options)
+        polls+=1
     if initial["state"] not in ("draft_ci_passed","draft_ci_failed"):
         return initial
     activity=initial["activity"]
@@ -171,11 +173,13 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
                                     expected_activity=activity,expected_round=slot+1,semantic=follow_through_ci)
         latest["feedback"]=feedback
         if feedback["state"]=="feedback_ci_pending":
-            for _ in range(12):
+            observed=feedback
+            polls=0
+            while observed["state"]=="feedback_ci_pending" and (follow_through_ci or polls<12):
                 progress("Waiting for the existing feedback revision's CI; no resend.")
                 sleep(15)
                 observed=observe()
-                if observed["state"]!="feedback_ci_pending":break
+                polls+=1
         observed=observe()
         if link()["feedback_rounds"]!=slot+1:
             return result(observed["state"],observation=observed,**latest)

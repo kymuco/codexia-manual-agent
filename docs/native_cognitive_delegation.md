@@ -418,6 +418,6 @@ pauses truthfully. Green CI and a recommendation for review are not
 independent behavioral verification or canonical WorkCompletion.
 An unknown dispatch is never automatically replayed. A fresh invocation
 requires consent for new effects; this remains foreground, same-draft
-activity, not a standing grant or a new-project-task scheduler. Operational
-polling may still return pending CI; no completion is inferred from that.
+activity, not a standing grant or a new-project-task scheduler. Pending GitHub CI is observed until settled, cancelled or genuinely blocked;
+no fixed polling count is a completion criterion in this route.
 The optional local-runner route is unchanged.
