@@ -453,3 +453,109 @@ def test_green_ci_alone_is_not_native_acceptance(env,monkeypatch):
         nc.accept_result(env[0],linked["work_id"],linked["publication"]["head"],"Accepted.",
                          read=feedback.transport["read"],approve=lambda:pytest.fail("no recommendation"))
     assert r.status(env[0],linked["work_id"])==linked and not api.writes
+
+
+def _successor_setup(env,monkeypatch,decision="work"):
+    from test_native_feedback import Chat
+    from codexia_manual_agent.standalone_host import native_completion as nc
+    import copy,json,re
+    linked,old_chat,api,approvals,feedback=_completion_ready(env,monkeypatch)
+    previous=nc.accept_result(env[0],linked["work_id"],linked["publication"]["head"],
+        "The square improvement is useful.",read=feedback.transport["read"],approve=lambda:None)
+    class Selector(Chat):
+        def response_text(self,prompt):
+            data=json.loads(prompt.split("\nDATA:\n",1)[1])
+            binding=data.pop("binding")
+            assert binding==j.digest(data)
+            assert data["direction"]=="Make the numerical helpers more dependable."
+            assert data["previous"]["work_id"]==previous["work_id"]
+            assert data["previous"]["completion_id"]==previous["completion_id"]
+            assert data["previous"]["draft_now"]["state"]=="open"
+            assert data["previous"]["draft_now"]["merged"] is False
+            assert data["main"]==api.git.commit and "src/math.py" in data["paths"]
+            assert "DO_NOT_EXPORT_AUTH_BYTES" not in prompt
+            assert "Improve square." in prompt
+            goal="Add explicit input validation to a separate numerical helper." if decision=="work" else None
+            return j.canonical(dict(binding=binding if decision!="bad" else "0"*64,
+                decision="stop" if decision=="bad" else decision,reason="Observed project needs.",
+                goal=goal))
+    selector=Selector(lambda:None)
+    def effect():
+        branch=re.search(r"codexia/dw92b/[0-9a-f-]{36}",worker.sends[-1][1]).group()
+        api.next_tree=copy.deepcopy(api.base)
+        api.next_tree["src/validation.py"]=dict(path="src/validation.py",sha="6"*40,mode="100644",type="blob")
+        api.new_head="9"*40;api.new_tree="7"*40
+        api.commit_created=True;api.refs[branch]=api.new_head
+        api.pr=dict(number=8,state="open",draft=True,merged=False,
+            head=dict(ref=branch,sha=api.new_head,repo=dict(id=123)),
+            base=dict(ref="main",sha=api.git.commit,repo=dict(id=123)))
+    worker=Chat(effect)
+    worker.judgment=lambda _: "CODEXIA_JUDGMENT: "+j.canonical(dict(
+        decision="review",head=api.new_head,reason="The new improvement is ready.",next=None))
+    get=feedback.transport["read"]
+    def read(endpoint):
+        if endpoint.endswith("/pulls/8"):return copy.deepcopy(api.pr)
+        return get(endpoint)
+    def run(**overrides):
+        return ps.continue_project(env[0],previous["work_id"],
+            "Make the numerical helpers more dependable.",
+            **dict(read=read,approve=lambda:approvals.append(True),progress=lambda _:None,
+                 selector_client_for=lambda *a,**k:selector,selector_canonical=selector.canonical,
+                 client_for=lambda *a,**k:worker,canonical=worker.canonical,**overrides))
+    return previous,old_chat,api,approvals,selector,worker,run,read
+
+
+def test_project_selects_next_useful_work_and_preserves_completed_predecessor(env,monkeypatch):
+    previous,old_chat,api,approvals,selector,worker,run,read=_successor_setup(env,monkeypatch)
+    out=run()
+    assert out["state"]=="model_recommends_review"
+    assert out["predecessor_work_id"]==previous["work_id"]
+    assert out["work_id"]!=previous["work_id"]
+    assert out["publication"]["pr"]==8 and out["publication"]["branch"]!=previous["publication"]["branch"]
+    assert out["publication"]["base"]==previous["publication"]["base"]
+    assert r.status(env[0],previous["work_id"])["state"]=="completed"
+    assert set(r.ids(env[0]))=={previous["work_id"],out["work_id"]}
+    assert "Add explicit input validation" in worker.sends[0][1]
+    assert "Make the numerical helpers more dependable." in worker.sends[0][1]
+    assert "not depend on unmerged" in worker.sends[0][1]
+    assert len(selector.sends)==1 and len(worker.sends)==2 and len(old_chat.sends)==2
+    assert len(approvals)==3 and not api.writes
+    again=run(approve=lambda:pytest.fail("repeated approval"))
+    assert again["work_id"]==out["work_id"] and again["state"]==out["state"]
+    assert len(selector.sends)==1 and len(worker.sends)==2
+
+
+@pytest.mark.parametrize("decision,state",[("stop","project_quiescent"),("attention","project_attention_required"),
+                                           ("blocked","project_blocked")])
+def test_project_judgment_can_stop_without_new_work(env,monkeypatch,decision,state):
+    previous,old_chat,api,approvals,selector,worker,run,_=_successor_setup(env,monkeypatch,decision)
+    out=run()
+    assert out["state"]==state and out["project_completed"] is False
+    assert out["proposal"]["decision"]==decision and r.ids(env[0])==[previous["work_id"]]
+    assert len(selector.sends)==1 and not worker.sends and len(approvals)==3 and not api.writes
+    assert run(approve=lambda:pytest.fail("repeated approval"))==out
+
+
+def test_project_unknown_selection_is_not_replayed_or_replaced(env,monkeypatch):
+    previous,old_chat,api,approvals,selector,worker,run,_=_successor_setup(env,monkeypatch)
+    selector.mode="lost"
+    with pytest.raises(TimeoutError):run()
+    selector.mode="normal"
+    with pytest.raises(j.Blocked,match="BOOTSTRAP_OUTCOME_UNKNOWN"):
+        run(approve=lambda:pytest.fail("repeated approval"))
+    assert len(selector.sends)==1 and not worker.sends and not api.writes
+
+
+def test_project_invalid_selection_cannot_authorize_draft(env,monkeypatch):
+    previous,old_chat,api,approvals,selector,worker,run,_=_successor_setup(env,monkeypatch,"bad")
+    with pytest.raises(j.Blocked,match="SUCCESSOR_BINDING"):run()
+    assert len(selector.sends)==1 and not worker.sends and r.ids(env[0])==[previous["work_id"]]
+
+
+def test_project_requires_actual_completed_predecessor(env,monkeypatch):
+    linked,chat,api,approvals,feedback=_completion_ready(env,monkeypatch)
+    with pytest.raises(j.Blocked,match="SUCCESSOR_COMPLETED_WORK_REQUIRED"):
+        ps.continue_project(env[0],linked["work_id"],"Improve the project.",
+             read=feedback.transport["read"],approve=lambda:pytest.fail("consent"),
+             progress=lambda _:None,selector_client_for=lambda *a,**k:pytest.fail("selection"))
+    assert len(chat.sends)==2 and not api.writes
