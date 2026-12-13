@@ -21,7 +21,7 @@ def test_one_intention_runs_native_research_and_feedback_without_stage_commands(
         return dict(status="completed",returncode=int(snapshot["variant"]=="baseline"),
                     output="actual fixture observation",truncated=False)
     def start(*args,**kwargs):
-        out=ps.delegate_native(*args,**kwargs,follow_through_image=IMAGE,
+        out=ps.delegate_native(*args,**kwargs,follow_through_image=IMAGE,follow_through_rounds=1,
                                research_client_for=lambda *a,**k:reviewer,
                                research_canonical=reviewer.canonical,run=worker)
         results.append(out)
@@ -40,7 +40,7 @@ def test_one_intention_runs_native_research_and_feedback_without_stage_commands(
     again=ps.delegate_native(env[0],env[2]["repository"],"Improve square.",
         env[2]["transport"]["auth_file"],attempt="native-feedback-fixture",login="owner",
         **dict(feedback.transport,approve=lambda:pytest.fail("new approval")),
-        follow_through_image=IMAGE,run=lambda *a:pytest.fail("duplicate execution"))
+        follow_through_image=IMAGE,follow_through_rounds=1,run=lambda *a:pytest.fail("duplicate execution"))
     assert again["work"]["work_id"]==out["work"]["work_id"]
     assert len(chat.sends)==2 and len(reviewer.sends)==1
 
@@ -88,3 +88,77 @@ def test_product_never_automatically_reopens_reviewed_work(env,monkeypatch):
         run=lambda *a:pytest.fail("execution"))
     assert out["state"]=="ready_for_human_review" and len(chat.sends)==len(approvals)==1
     assert not api.writes
+
+
+class ContinuingReviewer(Reviewer):
+    def __init__(self,mode):
+        super().__init__()
+        self.policy=mode
+    def response_text(self,prompt):
+        import json
+        material=json.loads(prompt.split("\nDATA:\n",1)[1])
+        if len(self.sends)==1:
+            return super().response_text(prompt)
+        history=material["prior_experiments"]
+        assert len(history)==1 and history[0]["comparison"]["transition"]=="exit_1_to_0"
+        assert "actual fixture observation" in history[0]["comparison"]["before"]["output"]
+        assert history[0]["publication"]["tree"]==material["publication"]["tree"]
+        assert "Keep the useful result" in material["developer_report"]
+        if self.policy=="stop":
+            return j.canonical(dict(binding=material["binding"],decision="stop",
+                                    reason="The observed witness supports the goal; no further test justified."))
+        first=super().response_text(prompt)
+        if self.policy=="repeat":return first
+        proposal=json.loads(first)
+        proposal.update(question="Does square(4) return sixteen?",falsifier="square(4) is not sixteen.",
+                        witness=proposal["witness"].replace("square(3),9","square(4),16"))
+        return j.canonical(proposal)
+
+
+@pytest.mark.parametrize("policy,expected,runs_count,feedback_count,evidence_count",[
+    ("stop","research_stopped",2,1,7),
+    ("repeat","research_duplicate_experiment",2,1,7),
+    ("continue","activity_budget_exhausted",4,2,10),
+])
+def test_product_reassesses_after_feedback_with_bounded_budget(
+        env,monkeypatch,policy,expected,runs_count,feedback_count,evidence_count):
+    reviewer=ContinuingReviewer(policy)
+    add_dependency(env[3],"other.py",b"VALUE=1\n")
+    runs=[];results=[]
+    def worker(image,name,runner,target,snapshot):
+        runs.append(snapshot["variant"])
+        return dict(status="completed",returncode=int(snapshot["variant"]=="baseline"),
+                    output="actual fixture observation",truncated=False)
+    def start(*args,**kwargs):
+        out=ps.delegate_native(*args,**kwargs,follow_through_image=IMAGE,
+                               follow_through_rounds=2,
+                               research_client_for=lambda *a,**k:reviewer,
+                               research_canonical=reviewer.canonical,run=worker)
+        results.append(out)
+        return out["delegation"]
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch,
+        candidate_bytes=b"def square(x):\n    return x*x\n",start=start)
+    out=results[0]
+    assert out["state"]==expected and not out["goal_completed"]
+    assert len(approvals)==1 and len(reviewer.sends)==2
+    assert len(chat.sends)==1+feedback_count and len(runs)==runs_count
+    assert out["work"]["evidence_count"]==evidence_count
+    assert r.ids(env[0])==[out["work_id"]] and not api.writes
+    if policy=="continue":assert "Does square(4) return sixteen?" in chat.sends[-1][1]
+    again=ps.delegate_native(env[0],env[2]["repository"],"Improve square.",
+        env[2]["transport"]["auth_file"],attempt="native-feedback-fixture",login="owner",
+        **dict(feedback.transport,approve=lambda:pytest.fail("new approval")),
+        follow_through_image=IMAGE,follow_through_rounds=2,
+        research_client_for=lambda *a,**k:pytest.fail("repeated research"),
+        run=lambda *a:pytest.fail("repeated experiment"))
+    assert again["state"]==expected and again["work_id"]==out["work_id"]
+    assert len(chat.sends)==1+feedback_count and len(reviewer.sends)==2
+
+
+def test_invalid_product_budget_blocks_before_dispatch(env):
+    with pytest.raises(j.Blocked,match="PRODUCT_FOLLOW_THROUGH_BUDGET"):
+        ps.delegate_native(env[0],env[2]["repository"],"Improve square.",
+            env[2]["transport"]["auth_file"],attempt="invalid",login="owner",
+            approve=lambda:pytest.fail("approval"),progress=lambda _:None,
+            follow_through_image=IMAGE,follow_through_rounds=17,
+            read=lambda _:pytest.fail("read"))
