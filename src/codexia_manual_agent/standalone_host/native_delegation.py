@@ -199,15 +199,13 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
             if cp._exists(origin_path):
                 origin=_read(origin_path)
                 j.require(successor_origin is None or u.seal(successor_origin)==origin,"SUCCESSOR_ORIGIN_CHANGED")
-                successor.validate_origin(registry,job,project,origin)
+                successor.validate_origin(registry,job,project,origin,read=read,
+                    check_live=not cp._exists(root/"native-turn"/"claimed.json"))
             elif successor_origin is not None:
                 j.require(not cp._exists(root/"plan.json"),"SUCCESSOR_ORIGIN_LATE")
-                origin=successor.validate_origin(registry,job,project,u.seal(successor_origin))
+                origin=successor.validate_origin(registry,job,project,u.seal(successor_origin),
+                                                  read=read,check_live=True)
                 _save(origin_path,successor_origin)
-            if origin is not None and not cp._exists(root/"plan.json"):
-                refs=read("repos/"+repository+"/git/matching-refs/heads/main")
-                j.require(any(x.get("ref")=="refs/heads/main" and x.get("object",{}).get("sha")==origin["base_commit"] for x in refs),
-                          "SUCCESSOR_BASIS_CHANGED")
             if cp._exists(root/"plan.json"):
                 plan=_read(root/"plan.json")
             else:
@@ -236,6 +234,8 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
                 progress("Review connector permissions: prompt is not an ACL. START NATIVE permits the isolated draft and its CI only. No automatic approval or resend.")
                 approve()
                 _save(root/"approval.json",approval)
+            if origin is not None and not cp._exists(turn/"claimed.json"):
+                successor.validate_origin(registry,job,project,origin,read=read,check_live=True)
             pc.reserve(project,job,plan["repository_id"])
             report=None
             if cp._exists(turn/"claimed.json") and not (cp._exists(turn/"observed.json") or cp._exists(turn/"receipt.json")):

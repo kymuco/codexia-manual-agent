@@ -48,6 +48,36 @@ def _prior(source,view):
                 acceptance_reason=source["acceptance"]["reason"])
 
 
+def _draft_now(plan,source,read):
+    pub=source["publication"]
+    pr=read("repos/"+plan["repository"]+"/pulls/"+str(pub["pr"]))
+    j.require(pr["number"]==pub["pr"] and pr["head"]["repo"]["id"]==plan["repository_id"]
+              and pr["base"]["repo"]["id"]==plan["repository_id"] and pr["head"]["ref"]==pub["branch"]
+              and pr["base"]["ref"]=="main" and pr["state"] in ("open","closed")
+              and type(pr["merged"]) is bool and type(pr["draft"]) is bool
+              and nd.p.hex40(pr["head"]["sha"]),"SUCCESSOR_PRIOR_DRAFT_CHANGED")
+    return dict(state=pr["state"],merged=pr["merged"],draft=pr["draft"],head=pr["head"]["sha"],
+                accepted_head_matches=pr["head"]["sha"]==pub["head"])
+
+
+def _assert_basis(source,context,read):
+    # Check the moving ref before fetching a possibly new, unadmitted tree.
+    plan=nd._read(source["root"]/"plan.json")
+    nd._guard(plan,read)
+    prefix="repos/"+plan["repository"]
+    repo=read(prefix)
+    refs=[x for x in read(prefix+"/git/matching-refs/heads/main") if x.get("ref")=="refs/heads/main"]
+    j.require(repo.get("id")==context["repository_id"]==plan["repository_id"]
+              and repo.get("full_name")==plan["repository"] and repo.get("private") is False
+              and repo.get("archived") is False and repo.get("default_branch")=="main"
+              and len(refs)==1 and refs[0].get("object",{}).get("type")=="commit"
+              and refs[0]["object"]["sha"]==context["main"],"SUCCESSOR_BASIS_CHANGED")
+    commit=read(prefix+"/git/commits/"+context["main"])
+    j.require(commit.get("sha")==context["main"] and commit.get("tree",{}).get("sha")==context["main_tree"]
+              and _draft_now(plan,source,read)==context["previous"]["draft_now"],"SUCCESSOR_BASIS_CHANGED")
+    nd._guard(plan,read)
+
+
 def _context(source,view,direction,read):
     plan=nd._read(source["root"]/"plan.json")
     nd._guard(plan,read)
@@ -56,16 +86,7 @@ def _context(source,view,direction,read):
     prefix="repos/"+plan["repository"]
     commit=read(prefix+"/git/commits/"+head)
     j.require(commit["sha"]==head and nd.p.hex40(commit["tree"]["sha"]),"SUCCESSOR_MAIN_TREE")
-    pub=source["publication"]
-    pr=read(prefix+"/pulls/"+str(pub["pr"]))
-    j.require(pr["number"]==pub["pr"] and pr["head"]["repo"]["id"]==repo["id"]
-              and pr["base"]["repo"]["id"]==repo["id"] and pr["head"]["ref"]==pub["branch"]
-              and pr["base"]["ref"]=="main" and pr["state"] in ("open","closed")
-              and type(pr["merged"]) is bool and type(pr["draft"]) is bool
-              and nd.p.hex40(pr["head"]["sha"]),"SUCCESSOR_PRIOR_DRAFT_CHANGED")
-    previous=dict(_prior(source,view),draft_now=dict(state=pr["state"],merged=pr["merged"],
-                  draft=pr["draft"],head=pr["head"]["sha"],
-                  accepted_head_matches=pr["head"]["sha"]==pub["head"]))
+    previous=dict(_prior(source,view),draft_now=_draft_now(plan,source,read))
     all_paths=sorted(k for k,v in rows.items() if nd._allowed(k,v))
     paths=[]
     for path in all_paths:
@@ -144,7 +165,7 @@ def _origin(source,view,selection,identity):
                 child_identity_sha256=j.digest(identity))
 
 
-def validate_origin(registry,job,project,origin):
+def validate_origin(registry,job,project,origin,*,read=None,check_live=False):
     """Caller holds project lock; exact successor or its current predecessor."""
     _,history,_,_=pc._history(project,job)
     claims=[x[0] for x in history]
@@ -159,6 +180,9 @@ def validate_origin(registry,job,project,origin):
     identity=_child_identity(source,selection)
     j.require(job["identity"]==identity and origin==u.seal(_origin(source,view,selection,identity)),
               "SUCCESSOR_ORIGIN_CHANGED")
+    if check_live:
+        j.require(read is not None,"SUCCESSOR_READ_REQUIRED")
+        _assert_basis(source,selection["context"],read)
     return origin
 
 
@@ -208,12 +232,14 @@ def select_and_continue(registry,wid,direction,*,approve,progress,read=None,
                 context=_context(source,view,direction,selected_read)
                 body=_intent(source,view,context)
                 consent()
-                j.require(_context(source,view,direction,selected_read)==context,"SUCCESSOR_BASIS_CHANGED")
+                _assert_basis(source,context,selected_read)
                 cp._folder(path);cp._folder(turn)
                 intent=nd._save(turn/"intent.json",body)
                 nd._save(path/"approval.json",dict(intent_sha256=intent["sha256"],decision="START PROJECT WORK"))
             j.require(nd._read(path/"approval.json")==u.seal(dict(intent_sha256=intent["sha256"],
                       decision="START PROJECT WORK")),"SUCCESSOR_APPROVAL_CHANGED")
+            if not cp._exists(turn/"claimed.json"):
+                _assert_basis(source,context,selected_read)
             cp._fresh_turn(turn,intent,settings,_prompt(context),nd._accept,
                            client_for=selector_client_for,canonical=selector_canonical)
             selection=nd._save(path/"result.json",_saved(source,view))
@@ -228,7 +254,7 @@ def select_and_continue(registry,wid,direction,*,approve,progress,read=None,
         identity=_child_identity(source,selection)
         origin=_origin(source,view,selection,identity)
         if source["current"]:
-            j.require(_context(source,view,direction,selected_read)==context,"SUCCESSOR_BASIS_CHANGED")
+            _assert_basis(source,context,selected_read)
         # The child revalidates predecessor/current project and exact base
         # under its own project ownership boundary. No stale dispatch on race.
     out=delegate_native(registry,identity["repository"],identity["goal"],identity["auth_file"],
