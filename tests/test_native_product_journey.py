@@ -306,3 +306,72 @@ def test_github_only_waits_past_previous_poll_cutoff_without_resending(env,monke
     assert len(waits)==26 and len(chat.sends)==2 and len(approvals)==1
     assert out["work"]["publication"]["head"]=="9"*40
     assert out["work"]["feedback_rounds"]==1 and not api.writes
+
+
+def test_resume_legacy_work_uses_same_draft_and_chat(env,monkeypatch):
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    feedback()
+    feedback(round=2)
+    linked=nw.link_project(env[0],env[2]["repository"])
+    out=ps.resume_native(env[0],linked["work_id"],**feedback.transport)
+    assert out["state"]=="model_recommends_review"
+    assert out["work_id"]==linked["work_id"] and out["publication"]==linked["publication"]
+    assert out["work"]["feedback_rounds"]==3
+    assert len(chat.sends)==4 and len({cid for cid,_ in chat.sends})==1
+    assert len(approvals)==4 and not api.writes
+    assert out["work"]["latest_judgment"]["decision"]=="review"
+    again=ps.resume_native(env[0],linked["work_id"],
+        **dict(feedback.transport,approve=lambda:pytest.fail("new approval")))
+    assert again["state"]==out["state"] and len(chat.sends)==4
+
+
+def test_resume_observes_known_pending_ci_without_resend_or_consent(env,monkeypatch):
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    linked=nw.link_project(env[0],env[2]["repository"])
+    response=chat.response_text
+    def revise(prompt):
+        api.new_head="9"*40
+        api.new_tree="7"*40
+        api.next_tree["src/math.py"]["sha"]="6"*40
+        api.refs[api.pr["head"]["ref"]]=api.new_head
+        api.pr["head"]["sha"]=api.new_head
+        api.mode="pending"
+        return response(prompt)
+    chat.response_text=revise
+    assert feedback(semantic=True)["state"]=="feedback_ci_pending"
+    waits=[]
+    def sleep(seconds):
+        waits.append(seconds)
+        assert len(waits)==1
+        api.mode="normal"
+    out=ps.resume_native(env[0],linked["work_id"],
+        **dict(feedback.transport,approve=lambda:pytest.fail("new approval")),sleep=sleep)
+    assert out["state"]=="model_recommends_review"
+    assert out["work"]["publication"]["head"]=="9"*40
+    assert out["work"]["feedback_rounds"]==1
+    assert len(waits)==1 and len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_resume_unknown_effect_remains_fenced(env,monkeypatch):
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    linked=nw.link_project(env[0],env[2]["repository"])
+    chat.mode="lost"
+    with pytest.raises(Exception):feedback(semantic=True)
+    out=ps.resume_native(env[0],linked["work_id"],
+        **dict(feedback.transport,approve=lambda:pytest.fail("new approval")),
+        sleep=lambda _:pytest.fail("unknown effect must not poll CI forever"))
+    assert out["state"]=="feedback_recovery_required"
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_resume_cli_uses_only_existing_work(monkeypatch):
+    import argparse
+    from types import SimpleNamespace
+    from codexia_manual_agent.standalone_host import product_cli as cli
+    parser=argparse.ArgumentParser()
+    cli.add_parser(parser.add_subparsers(dest="command"))
+    args=parser.parse_args(["runtime","resume","--registry","registry","--work","work-id"])
+    got=[]
+    monkeypatch.setattr(ps,"resume_native",lambda *a,**k:got.append((a,k)) or dict(state="test"))
+    assert cli.dispatch(args,SimpleNamespace())=={"state":"test"}
+    assert str(got[0][0][0])=="registry" and got[0][0][1]=="work-id"
