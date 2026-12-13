@@ -252,3 +252,13 @@ witness may be invalid, irrelevant or deceptive despite syntax and excerpt
 validation. Human review and observed execution remain necessary. Stopping
 research is not semantic acceptance or WorkCompletion. Remote verification
 remains separate; the model-selected remote execution route is not implemented.
+
+A saved experiment proposal awaiting execution is surfaced by the existing
+observer and advance operation as research_witness_approval_required instead
+of opening another developer turn. Explicit owner evidence can still warrant
+continuation. A stop proposal means no further experiment was selected; it
+is not an acceptance or suppression of a failed CI. Once an identical witness
+has executed, the feedback summary carries the hypothesis, falsifier and
+bounded source excerpt along with the actual observations. A different manual
+witness is never described using the unrelated research hypothesis. No model
+turn is dispatched by observation.
