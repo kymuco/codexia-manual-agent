@@ -36,7 +36,11 @@ def add_parser(subparsers):
     execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
     p=command('link-native');p.add_argument('--repository',required=True,help='Record the current native activity in canonical Work history without execution authority')
-    p=command('verify-native',work=True);p.add_argument('--witness',type=Path,required=True,help='Independent unittest source file selected by the owner');p.add_argument('--runner-image',required=True,help='Trusted local Python image ID')
+    command('research-native',work=True)
+    p=command('verify-native',work=True);witness=p.add_mutually_exclusive_group(required=True)
+    witness.add_argument('--witness',type=Path,help='Independent unittest source file selected by the owner')
+    witness.add_argument('--proposed',action='store_true',help='Use the exact saved research proposal witness')
+    p.add_argument('--runner-image',required=True,help='Trusted local Python image ID')
     p=command('review',work=True);p.add_argument('--verification',type=Path,required=True,help='Owner-selected exact verifier/target descriptor; optionally discover run and job IDs')
     p=command('advance');p.add_argument('--repository',required=True,help='Continue the current native project activity when new evidence exists')
     p.add_argument('--evidence',default='',help='Additional operator observations; requires exact evidence HEAD')
@@ -101,10 +105,16 @@ def dispatch(x,service):
     if action=='link-native':
         from codexia_manual_agent.standalone_host import native_work as nw
         return nw.link_project(x.registry,x.repository)
+    if action=='research-native':
+        from codexia_manual_agent.standalone_host import native_research as ns
+        return ns.propose(x.registry,x.work,approve=lambda:confirm('RESEARCH NATIVE'),
+                          progress=lambda msg:print(msg,file=sys.stderr,flush=True))
     if action=='verify-native':
         from codexia_manual_agent.standalone_host import native_verification as nv
-        with r.safe_path(x.witness).open('rb') as source:
-            witness=source.read(nv.MAX_WITNESS_BYTES+1)
+        witness=None
+        if not x.proposed:
+            with r.safe_path(x.witness).open('rb') as source:
+                witness=source.read(nv.MAX_WITNESS_BYTES+1)
         return nv.verify_native(x.registry,x.work,x.runner_image,witness,
                                 approve=lambda:confirm('VERIFY NATIVE'),
                                 progress=lambda msg:print(msg,file=sys.stderr,flush=True))

@@ -224,3 +224,31 @@ evidence is supplied. The witness result is not an instruction or an effect
 admission. A recorded review pause still takes precedence. The ordinary
 feedback approval, durable request identity, and duplicate suppression remain
 in force. The observer reports the exit transition without dispatching a turn.
+
+## Model-selected research judgment
+
+```sh
+codexia runtime research-native --registry REG --work WORK_ID
+codexia runtime verify-native --registry REG --work WORK_ID --proposed --runner-image sha256:IMAGE_ID
+```
+
+The first operation presents the original goal, exact draft and CI observation,
+and bounded changed Python excerpts to one fresh proposal-only conversation.
+The model chooses a falsifiable unittest witness or explains why no experiment
+is warranted. The response must bind to the supplied context and cite an exact
+observed excerpt. The durable canonical turn and validated proposal are retained
+in the same Work as a research-proposal relation, not behavioral evidence.
+The second operation resolves the current saved witness and shows its exact
+source before separate owner approval for the existing container executor.
+No automatic model send, code execution, publication or review is admitted.
+Completed proposals are idempotent; unknown dispatches are not repeated.
+New proposals cannot be inserted after verification starts or a review pause.
+
+The context is a bounded projection, not a full project investigation.
+A separate conversation is not evidence of model independence, and prompt-only
+restrictions do not technically disable native connectors. The owner explicitly
+admits the proposal turn; the host itself makes no GitHub writes. A proposed
+witness may be invalid, irrelevant or deceptive despite syntax and excerpt
+validation. Human review and observed execution remain necessary. Stopping
+research is not semantic acceptance or WorkCompletion. Remote verification
+remains separate; the model-selected remote execution route is not implemented.

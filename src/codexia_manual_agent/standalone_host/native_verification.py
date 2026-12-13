@@ -129,7 +129,8 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
     """One owner-selected witness per settled frontier; no GitHub write or model call."""
     from codexia_manual_agent.standalone_host import native_work as nw
     ae.image_id(image)
-    witness=validate_witness(witness)
+    proposed=witness is None
+    if not proposed:witness=validate_witness(witness)
     view=r.status(registry,wid)
     j.require(view["kind"]==nw.KIND,"NATIVE_VERIFY_KIND")
     registry,_=r.base(registry)
@@ -141,6 +142,13 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
         j.require(source["current"] and not source["pending"] and not source["unfinished"],
                   "NATIVE_VERIFY_PENDING")
         previous,receipt,slot=(source[k] for k in ("previous","receipt","completed_rounds"))
+        if proposed:
+            from codexia_manual_agent.standalone_host import native_research as ns
+            research=ns.read_result(root,job,previous,receipt,slot)
+            j.require(research is not None and research["proposal"]["decision"]=="propose",
+                      "NATIVE_RESEARCH_NO_WITNESS")
+            witness=validate_witness(research["proposal"]["witness"].encode("utf-8"))
+            progress(j.canonical(research["proposal"]))
         path=folder(root,slot)
         j.require(source["review"] is None or cp._exists(path/"result.json"),"NATIVE_VERIFY_REVIEWED")
         plan=nd._read(root/"plan.json")
