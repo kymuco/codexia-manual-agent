@@ -285,6 +285,7 @@ def discover(registry,repository,goal,auth_file,*,attempt,read,launch,progress=l
     with rt.owner(root):
         job=u.seal(dict(schema=iv.SCHEMA if runner_image is not None else aw.SCHEMA if workspace else ac.SCHEMA if autonomous else SCHEMA,identity=identity,settings=settings))
         if cp._exists(root/"job.json"):
+            j.require(u.read_sealed(r.safe_path(root/"job.json"))["schema"]!=pc.NATIVE_SCHEMA,"NATIVE_ROUTE_CHANGED")
             saved_job=_job(root)
             j.require((saved_job["schema"] in (aw.SCHEMA,*EXECUTION_SCHEMAS))==workspace,"WORKSPACE_ROUTE_CHANGED")
             j.require(saved_job==u.seal(dict(schema=saved_job["schema"],identity=identity,settings=settings)),

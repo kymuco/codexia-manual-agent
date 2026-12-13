@@ -14,6 +14,7 @@ from codexia_manual_agent.standalone_host import (
 
 SCHEMA="codexia.project-cognition.v1"
 JOB_SCHEMA="codexia.semantic-discovery.v4"
+NATIVE_SCHEMA="codexia.native-delegation.v1"
 
 
 def location(job):
@@ -50,20 +51,28 @@ def _project(path,job):
     return row
 
 
-def _receipt(root,stage):
+def _receipt(root,stage,*,limit=8192):
     path=r.safe_path(root/stage)
     intent=_read(path/"intent.json")
-    return cp._read_turn_receipt(path,intent,lambda text: bool(text.strip()) and len(text.encode("utf-8"))<=8192)
+    return cp._read_turn_receipt(path,intent,lambda text: bool(text.strip()) and len(text.encode("utf-8"))<=limit)
 
 
 def _outcome(claim,kind):
     ident=claim["identity"]
     root=r.safe_path(_job_root(ident))
     job=_read(root/"job.json")
-    j.require(job["schema"] in (JOB_SCHEMA,ri.SCHEMA,gd.SCHEMA,ac.SCHEMA,aw.SCHEMA,ae.SCHEMA,iv.SCHEMA) and job["identity"]==ident
+    j.require(job["schema"] in (JOB_SCHEMA,ri.SCHEMA,gd.SCHEMA,ac.SCHEMA,aw.SCHEMA,ae.SCHEMA,iv.SCHEMA,NATIVE_SCHEMA) and job["identity"]==ident
               and job["sha256"]==claim["job_sha256"],"PROJECT_RESEARCH_JOB_CHANGED")
     row=_read(root/("result.json" if kind=="result" else "stop.json"))
     j.require(row["job"]==job["sha256"],"PROJECT_RESEARCH_OUTCOME_CHANGED")
+    if job["schema"]==NATIVE_SCHEMA:
+        j.require(kind=="result" and set(row)=={"job","result","sha256"}
+                  and row["result"]["goal"]==ident["goal"]
+                  and row["result"]["state"] in ("draft_ci_passed","draft_ci_failed")
+                  and row["result"]["goal_completed"] is False,"NATIVE_OUTCOME_CHANGED")
+        receipt=_receipt(root,"native-turn",limit=64000)
+        j.require(receipt["sha256"]==row["result"]["chat_receipt_sha256"],"NATIVE_RECEIPT_CHANGED")
+        return row,receipt
     if kind=="result":
         j.require(set(row)=={"job","result","sha256"} and row["result"]["goal"]==ident["goal"],
                   "PROJECT_RESEARCH_OUTCOME_CHANGED")
@@ -117,7 +126,9 @@ def _history(path,job):
             row=_read(path/finish)
             j.require(row.get("kind") in ("result","stop") and row==_settlement(claim,row["kind"]),
                       "PROJECT_RESEARCH_SETTLEMENT_CHANGED")
-            previous=dict(anchor=row["anchor"],sha256=row["receipt_sha256"])
+            # Do not inherit a write-capable native development chat into a managed read-only turn.
+            prior_job=_read(r.safe_path(_job_root(ident)/"job.json"))
+            previous=None if prior_job["schema"]==NATIVE_SCHEMA else dict(anchor=row["anchor"],sha256=row["receipt_sha256"])
             last=row["sha256"]
         else:row=None
         records.append((claim,row))

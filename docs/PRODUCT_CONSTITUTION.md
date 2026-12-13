@@ -84,3 +84,14 @@ differential verification and independent semantic review. Keep the existing
 Gen2 Work lifecycle; the explicit remote opt-in is transitional until canonical
 integration. A phone-class host with no local project execution is an intended
 acceptance environment, not a capability already proven on Android.
+
+## Native-first cognitive delegation (2026-12-13)
+
+Prefer the full configured chat's observed native tools when the owner has
+admitted their effects. Do not route every native tool action through a
+model JSON micro-command loop. Retain managed capabilities for API-only,
+unavailable-native-tool or more strictly mediated contexts. No automatic
+fallback after a possibly effectful native turn. Native prompt scope is not
+a provider ACL; independent observation and real permissions remain separate.
+The real HSP PR #23 supports this direction; explicit opt-in remains until
+canonical lifecycle and authority limitations are addressed.

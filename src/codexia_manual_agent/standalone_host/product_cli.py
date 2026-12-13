@@ -30,6 +30,8 @@ def add_parser(subparsers):
     source.add_argument('--repository',help='Discover scope from a public owner/repository')
     p.add_argument('--auth-file',type=Path,help='Configured CWA auth file for repository discovery')
     execution=p.add_mutually_exclusive_group()
+    execution.add_argument('--native-chat',action='store_true',help='Delegate one natural development request to a chat with its own GitHub connector')
+    p.add_argument('--github-login',help='Explicit connector login for native-chat; must match the local observation account')
     execution.add_argument('--remote',action='store_true',help='Develop and publish an exact draft without local code execution; observe repository CI')
     execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
@@ -65,6 +67,13 @@ def dispatch(x,service):
         if x.repository is not None:
             from codexia_manual_agent.standalone_host.project_discovery import delegate_repository
             j.require(x.auth_file is not None,'DISCOVERY_AUTH_FILE_REQUIRED')
+            if x.native_chat:
+                from codexia_manual_agent.standalone_host import native_delegation as nd
+                j.require(x.github_login is not None,'NATIVE_GITHUB_LOGIN_REQUIRED')
+                return nd.delegate(x.registry,x.repository,x.goal,str(x.auth_file.absolute()),attempt=x.attempt,
+                                   login=x.github_login,approve=lambda:confirm('START NATIVE'),
+                                   progress=lambda msg:print(msg,file=sys.stderr,flush=True))
+            j.require(x.github_login is None,'NATIVE_GITHUB_LOGIN_ONLY')
             if x.remote or x.runner_image is not None:
                 from codexia_manual_agent.standalone_host import autonomous_publication as pub
                 return pub.delegate(x.registry,x.repository,x.goal,str(x.auth_file.absolute()),attempt=x.attempt,
@@ -73,7 +82,7 @@ def dispatch(x,service):
             return delegate_repository(x.registry,x.repository,x.goal,str(x.auth_file.absolute()),service=service,
                                        approve=lambda:confirm('START'),attempt=x.attempt,
                                        progress=lambda msg:print(msg,file=sys.stderr,flush=True))
-        j.require(x.auth_file is None and x.runner_image is None and not x.remote,'DELEGATE_PROFILE_OWNS_TRANSPORT')
+        j.require(x.auth_file is None and x.runner_image is None and not x.remote and not x.native_chat and x.github_login is None,'DELEGATE_PROFILE_OWNS_TRANSPORT')
         from codexia_manual_agent.standalone_host.effortless_delegation import delegate
         return delegate(x.registry,rt.read_json(x.profile),x.goal,service=service,
                         approve=lambda:confirm('START'),attempt=x.attempt,
@@ -148,7 +157,9 @@ def run(args):
     except (j.Blocked,rt.DriverStop) as exc:
         print('codexia runtime: '+str(exc),file=sys.stderr)
         if args.runtime_action in ('prepare','delegate','workspace'):
-            if str(exc)=='BOOTSTRAP_OUTCOME_UNKNOWN':
+            if str(exc)=='NATIVE_OUTCOME_UNKNOWN':
+                print('Native chat may have acted. Repeat the exact command for read-only observation, not a resend. Preserve the activity.',file=sys.stderr)
+            elif str(exc)=='BOOTSTRAP_OUTCOME_UNKNOWN':
                 print('A chat may have been created without a returned identity. No automatic resend. Preserve this preparation for inspection.',file=sys.stderr)
             elif str(exc)=='UNIFIED_CHILD_STOPPED_NO_REPLAY':
                 print('Chat preparation interrupted. Reuse the same request and plan path to recover a known identity without resending.',file=sys.stderr)

@@ -251,6 +251,8 @@ def delegate_repository(registry,repository,goal,auth_file,*,service,approve,
         from codexia_manual_agent.standalone_host import semantic_discovery as sd, autonomous_workspace as aw
         semantic=sd._location(registry,{k:v for k,v in identity.items() if k!="schema"})
         if cp._exists(semantic/"job.json"):
+            from codexia_manual_agent.standalone_host import project_cognition as pc
+            j.require(u.read_sealed(r.safe_path(semantic/"job.json"))["schema"]!=pc.NATIVE_SCHEMA,"NATIVE_ROUTE_CHANGED")
             j.require(sd._job(semantic)["schema"]!=aw.SCHEMA,"WORKSPACE_ROUTE_CHANGED")
     cp._folder(folder);cp._folder(job)
     path=job/"discovery.json"

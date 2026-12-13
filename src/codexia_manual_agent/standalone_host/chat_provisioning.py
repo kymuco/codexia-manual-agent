@@ -247,7 +247,9 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
                                            prompt,accept,path,intent,observed)
         j.require(not any(_exists(path/k) for k in ("dispatch.json","observed.json","media-prepared.json")),
                   "BOOTSTRAP_CLAIM_MISSING")
-        client = client_for(settings,timeout=120)
+        # Ordinary native development uses a full natural turn, not the JSON preparation profile.
+        native = intent.get("native_chat") is True
+        client = client_for(settings,timeout=600 if native else 120)
         if parent is not None:_current_parent(client,canonical,parent)
         rt.write_new(path/"claimed.json",u.seal(dict(intent_sha256=intent["sha256"])))
         prepared = False
@@ -268,9 +270,10 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
                 if parent is not None:_current_parent(client,canonical,parent)
                 prepared = True
         conversation=None if parent is None else {k:parent[k] for k in ("conversation_id","parent_message_id")}
-        response = client.send(prompt,model="gpt-6-instant",temporary=False,conversation=conversation,
+        response = client.send(prompt,model="gpt-6" if native else "gpt-6-instant",temporary=False,conversation=conversation,
                                on_dispatch_identity=on_dispatch,on_event=on_event,
-                               verify_final_text=False,**({"media":media} if media is not None else {}))
+                               verify_final_text=native,**({"reasoning_effort":"high"} if native else {}),
+                               **({"media":media} if media is not None else {}))
         j.require(prepared,"BOOTSTRAP_PREPARE_MISSING")
         dispatch = _read_dispatch(path,intent)
         # Record returned identifiers BEFORE the independent canonical GET.
