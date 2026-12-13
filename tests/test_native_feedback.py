@@ -28,7 +28,7 @@ class Chat(ChatFixture):
         return super().send(prompt,**kw)
 
 
-def prepare(env,monkeypatch):
+def prepare(env,monkeypatch,*,candidate_bytes=None):
     registry,_,req,api,_=env
     monkeypatch.setattr(u,"check_settings",u.validate_settings)
     read=DiscoveryRead(api)
@@ -41,13 +41,17 @@ def prepare(env,monkeypatch):
     branch=nd._branch(job)
     def effect():
         api.next_tree=copy.deepcopy(api.base)
-        api.next_tree["src/math.py"]["sha"]="8"*40
+        api.next_tree["src/math.py"]["sha"]=("8"*40 if candidate_bytes is None else nd.p.oid(candidate_bytes))
         api.commit_created=True
         api.refs[branch]=api.new_head
         api.pr=dict(number=7,state="open",draft=True,merged=False,
                     head=dict(ref=branch,sha=api.new_head,repo=dict(id=123)),
                     base=dict(ref="main",sha=api.git.commit,repo=dict(id=123)))
     def get(endpoint):
+        if candidate_bytes is not None and endpoint.endswith("/git/blobs/"+nd.p.oid(candidate_bytes)):
+            import base64
+            return dict(sha=nd.p.oid(candidate_bytes),encoding="base64",
+                        size=len(candidate_bytes),content=base64.b64encode(candidate_bytes).decode("ascii"))
         if "/compare/" in endpoint:
             start=endpoint.split("/compare/")[1].split("...")[0]
             return dict(merge_base_commit=dict(sha=start),status="ahead")
