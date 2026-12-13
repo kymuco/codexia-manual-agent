@@ -375,3 +375,81 @@ def test_resume_cli_uses_only_existing_work(monkeypatch):
     monkeypatch.setattr(ps,"resume_native",lambda *a,**k:got.append((a,k)) or dict(state="test"))
     assert cli.dispatch(args,SimpleNamespace())=={"state":"test"}
     assert str(got[0][0][0])=="registry" and got[0][0][1]=="work-id"
+
+
+def _completion_ready(env,monkeypatch):
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    feedback(semantic=True)
+    linked=nw.link_project(env[0],env[2]["repository"])
+    return linked,chat,api,approvals,feedback
+
+
+def test_owner_accepts_exact_native_result_into_canonical_completion(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_completion as nc
+    from codexia_manual_agent.completion_core import project_work_completion, project_admitted_completion_claims
+    linked,chat,api,approvals,feedback=_completion_ready(env,monkeypatch)
+    wid=linked["work_id"]; head=linked["publication"]["head"]
+    def accept(**kw):
+        return nc.accept_result(env[0],wid,head,"The draft satisfies the requested square improvement.",
+                                read=feedback.transport["read"],**kw)
+    count=[]
+    out=accept(approve=lambda:count.append(True))
+    assert out["state"]=="completed" and out["goal_completed"] is True
+    assert out["completion_id"] and out["acceptance_basis"]=="owner_attestation"
+    assert out["independent_behavioral_verification"] is False
+    assert not out["grant_admitted"] and out["evidence_count"]==linked["evidence_count"]+1
+    session,store,*_=r.load_session(r.entry(env[0],wid)["root"])
+    events=store.events(wid)
+    assert project_work_completion(events).completion_id==out["completion_id"]
+    assert len(project_admitted_completion_claims(events))==1
+    assert accept(approve=lambda:pytest.fail("duplicate approval"))["completion_id"]==out["completion_id"]
+    assert store.events(wid)==events and count==[True]
+    assert ps.resume_native(env[0],wid,**dict(feedback.transport,approve=lambda:pytest.fail("resend")))["state"]=="completed"
+    with pytest.raises(j.Blocked,match="NATIVE_ACCEPTANCE_FROZEN"):
+        feedback(round=2)
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_native_acceptance_decline_and_wrong_revision_leave_work_active(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_completion as nc
+    linked,chat,api,approvals,feedback=_completion_ready(env,monkeypatch)
+    wid=linked["work_id"];head=linked["publication"]["head"]
+    with pytest.raises(j.Blocked,match="NATIVE_ACCEPTANCE_HEAD"):
+        nc.accept_result(env[0],wid,"0"*40,"Accepted.",read=feedback.transport["read"],
+                         approve=lambda:pytest.fail("stale consent"))
+    def decline():raise j.Blocked("DECLINED")
+    with pytest.raises(j.Blocked,match="DECLINED"):
+        nc.accept_result(env[0],wid,head,"Accepted.",read=feedback.transport["read"],approve=decline)
+    assert r.status(env[0],wid)==linked
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_native_acceptance_recovers_after_claim_admission(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_completion as nc
+    from codexia_manual_agent.completion_core import WorkCompletionAdmissionService
+    linked,chat,api,approvals,feedback=_completion_ready(env,monkeypatch)
+    wid=linked["work_id"]; head=linked["publication"]["head"]
+    def accept(**kw):
+        return nc.accept_result(env[0],wid,head,"Accepted after review.",
+                                read=feedback.transport["read"],**kw)
+    with monkeypatch.context() as m:
+        def lost(*a,**k):raise RuntimeError("interrupted")
+        m.setattr(WorkCompletionAdmissionService,"admit",lost)
+        with pytest.raises(RuntimeError,match="interrupted"):accept(approve=lambda:None)
+    pending=r.status(env[0],wid)
+    assert pending["state"]=="active" and pending["observed_phase"]=="native_acceptance_pending"
+    assert not pending["goal_completed"]
+    assert nw.observe_registered(env[0],wid,read=feedback.transport["read"])["state"]=="native_acceptance_pending"
+    out=accept(approve=lambda:pytest.fail("acceptance already recorded"))
+    assert out["state"]=="completed" and out["completion_id"]
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
+
+
+def test_green_ci_alone_is_not_native_acceptance(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_completion as nc
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    linked=nw.link_project(env[0],env[2]["repository"])
+    with pytest.raises(j.Blocked,match="NATIVE_ACCEPTANCE_REVIEW_REQUIRED"):
+        nc.accept_result(env[0],linked["work_id"],linked["publication"]["head"],"Accepted.",
+                         read=feedback.transport["read"],approve=lambda:pytest.fail("no recommendation"))
+    assert r.status(env[0],linked["work_id"])==linked and not api.writes
