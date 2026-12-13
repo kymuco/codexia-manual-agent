@@ -173,6 +173,8 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
             witness=validate_witness(research["proposal"]["witness"].encode("utf-8"))
             progress(j.canonical(research["proposal"]))
         path=folder(root,slot)
+        if remote_receipt is not None:
+            j.require(cp._exists(path/"remote-request.json"),"REMOTE_WITNESS_EXPORT_REQUIRED")
         j.require(source["review"] is None or cp._exists(path/"result.json"),"NATIVE_VERIFY_REVIEWED")
         plan=nd._read(root/"plan.json")
         read=nd.GhRead(plan["repository"],plan["branch"]) if read is None else read
@@ -186,6 +188,14 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
         body=_intent_body(job,previous,receipt,slot,image,p.sha(witness),pins,
                           rw.TRANSPORT if remote else None)
         intent=u.seal(body)
+        # Validate the complete portable projection before any export approval.
+        if remote:
+            request=rw.build_request(intent,snapshots)
+            request_path=path/"remote-request.json"
+            if cp._exists(request_path):
+                j.require(rw.read_request(request_path)==request,"REMOTE_WITNESS_REQUEST_CHANGED")
+            if remote_receipt is not None:
+                rw.validate_receipt(remote_receipt,request)
         approval=dict(intent_sha256=intent["sha256"],decision="VERIFY NATIVE")
         # No new experiment or changed witness after the first approval. The
         # existing runner owns claim-before-launch and unknown-outcome fencing.
@@ -204,11 +214,7 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
             nd._save(path/"approval.json",approval)
         j.require(nd._read(path/"approval.json")==u.seal(approval),"NATIVE_VERIFY_APPROVAL")
         if remote:
-            request=rw.build_request(intent,snapshots)
-            request_path=path/"remote-request.json"
-            if cp._exists(request_path):
-                j.require(rw.read_request(request_path)==request,"REMOTE_WITNESS_REQUEST_CHANGED")
-            else:
+            if not cp._exists(request_path):
                 j.require(remote_receipt is None,"REMOTE_WITNESS_EXPORT_REQUIRED")
                 rt.write_new(request_path,request)
             if remote_receipt is None:
