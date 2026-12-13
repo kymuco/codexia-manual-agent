@@ -112,7 +112,9 @@ def _observe(plan,read,previous,path):
 
 
 def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
-                      read=None,client_for=None,canonical=None,expected_observation=None):
+                      read=None,client_for=None,canonical=None,expected_observation=None,
+                      reconcile_only=False):
+    j.require(type(reconcile_only) is bool,"FEEDBACK_RECONCILE_MODE")
     j.require(type(round) is int and 1<=round<=MAX_ROUNDS,"FEEDBACK_ROUND")
     j.require(type(evidence) is str and len(evidence.encode("utf-8"))<=12000 and "\x00" not in evidence,
               "FEEDBACK_EVIDENCE")
@@ -139,6 +141,14 @@ def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
                       and plan["branch"]==nd._branch(job)
                       and previous["publication"]["branch"]==plan["branch"],"FEEDBACK_SCOPE_CHANGED")
             read=nd.GhRead(plan["repository"],plan["branch"]) if read is None else read
+            if reconcile_only:
+                # Check inside the existing root/project ownership boundary.
+                # No new turn, intent or approval can be made by observation.
+                pending=root/"feedback-v1"/f"{round:04d}"
+                j.require(all(cp._exists(pending/name) for name in
+                              ("round.json","approval.json","turn/intent.json",
+                               "turn/claimed.json","turn/receipt.json")),
+                          "FEEDBACK_RECEIPT_REQUIRED")
             folder=cp._folder(root/"feedback-v1")
             for number in range(1,round):
                 path=folder/f"{number:04d}"
@@ -191,7 +201,10 @@ def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
             if cp._exists(turn/"claimed.json") and not (cp._exists(turn/"observed.json") or cp._exists(turn/"receipt.json")):
                 return dict(state="feedback_outcome_unknown",round=round,goal_completed=False,
                             observation=_observe(plan,read,previous,path),provider_scope_enforced=False)
-            actual=cp._fresh_turn(turn,intent,settings,prompt,nd._accept,client_for=client_for,canonical=canonical)
+            if reconcile_only:
+                actual=cp._read_turn_receipt(turn,intent,nd._accept)
+            else:
+                actual=cp._fresh_turn(turn,intent,settings,prompt,nd._accept,client_for=client_for,canonical=canonical)
             j.require(actual["anchor"]["conversation_id"]==receipt["anchor"]["conversation_id"]
                       and actual["anchor"]["parent_message_id"]!=receipt["anchor"]["parent_message_id"],
                       "FEEDBACK_CONVERSATION_CHANGED")
@@ -276,7 +289,8 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
                           and record["observation"]["publication"]==previous["publication"],
                           "FEEDBACK_CHAIN_CHANGED")
                 return dict(common,state="feedback_pending",round=i,record=record,
-                            pending_approved=cp._exists(path/"approval.json"))
+                            pending_approved=cp._exists(path/"approval.json"),
+                            pending_receipt=cp._exists(path/"turn"/"receipt.json"))
             out,receipt,record=_prior_round(path,job,plan,previous,receipt,i)
             previous=out["observation"]
             records.append(record)
@@ -289,7 +303,8 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
 
 
 def advance_project(registry,repository,*,evidence="",evidence_head=None,approve,progress,
-                    read=None,client_for=None,canonical=None,observe_only=False,expected_activity=None):
+                    read=None,client_for=None,canonical=None,observe_only=False,expected_activity=None,
+                    reconcile_known=False):
     """One evidence-triggered continuation, or truthful quiescence.
 
     This chooses the next existing round rather than a cognitive strategy.
@@ -303,7 +318,8 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
     j.require((not evidence and evidence_head is None) or
               (bool(evidence) and type(evidence_head) is str and nd.p.hex40(evidence_head)),
               "PROJECT_EVIDENCE_HEAD")
-    j.require(type(observe_only) is bool,"PROJECT_OBSERVATION_MODE")
+    j.require(type(observe_only) is bool and type(reconcile_known) is bool
+              and (not reconcile_known or observe_only),"PROJECT_OBSERVATION_MODE")
     frontier=_project_frontier(registry,repository,read,expected_activity=expected_activity)
     state=frontier["state"]
     if state not in ("feedback_pending","frontier_observed"):
@@ -316,6 +332,16 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
         # replace a possibly effectful request.
         evidence=record["evidence"]
         snapshot=record["observation"]
+        if observe_only and reconcile_known and frontier["pending_approved"] and frontier["pending_receipt"]:
+            # Only an already durable canonical response can progress here.
+            # The reconciliation path cannot call a model, even on races.
+            result=continue_activity(registry,frontier["activity"],round=frontier["round"],
+                                     evidence=evidence,expected_observation=snapshot,
+                                     approve=approve,progress=progress,read=read,
+                                     client_for=client_for,canonical=canonical,reconcile_only=True)
+            return dict(state=result["state"],repository=repository,activity=frontier["activity"],
+                        round=frontier["round"],observation=result.get("observation"),
+                        goal_completed=False,outer_feedback_requests=0)
         if observe_only:
             return dict(state="feedback_recovery_required" if frontier["pending_approved"] else "feedback_approval_required",
                         repository=repository,activity=frontier["activity"],round=frontier["round"],

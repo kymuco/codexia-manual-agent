@@ -146,8 +146,11 @@ This opt-in mode is mutually exclusive with managed execution within that
 loop. It neither ticks managed Works nor sends native messages. Each sweep
 reconciles already durable local evidence for current linked native Works,
 observes new GitHub evidence via the existing fixed GET adapter, and reports
-whether feedback needs approval, recovery, or no new evidence exists. Unknown
-or pending dispatches are not resumed. The original activity identity is
+whether feedback needs approval, recovery, or no new evidence exists. An
+already persisted canonical response awaiting CI can be settled using the
+existing feedback validation and Gen2 evidence linkage; the observer cannot
+send, acquire a response, or create a fresh round. Unknown dispatches are
+not resumed. The original activity identity is
 rechecked before selecting evidence. Superseded Works are not advanced.
 The same host-loop lock is reused. There are at most 120 sweeps, with 30–300
 seconds between sweeps; this is not a wall-clock deadline or an HTTP request

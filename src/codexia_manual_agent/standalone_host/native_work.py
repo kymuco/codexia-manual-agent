@@ -254,12 +254,14 @@ def observe_registered(registry,wid,*,read=None):
                 provider_scope_enforced=False)
     if view["observed_phase"]=="native_superseded":
         return dict(common,state="native_superseded")
-    if view["observed_phase"]=="native_recovery_required":
-        return dict(common,state="feedback_recovery_required")
     def denied(*args,**kwargs):
         raise j.Blocked("NATIVE_OBSERVER_EFFECT_DENIED")
-    observed=nf.advance_project(registry,view["repository"],observe_only=True,
+    observed=nf.advance_project(registry,view["repository"],observe_only=True,reconcile_known=True,
                                expected_activity=view["activity"],read=read,
                                approve=denied,progress=denied,client_for=denied)
     j.require(observed.get("outer_feedback_requests")==0,"NATIVE_OBSERVER_EFFECT")
+    if observed["state"]=="feedback_observed":
+        linked=link_project(registry,view["repository"],expected_activity=view["activity"])
+        j.require(linked.get("work_id")==wid,"NATIVE_OBSERVER_WORK_CHANGED")
+        common["evidence_count"]=linked["evidence_count"]
     return dict(observed,**common)
