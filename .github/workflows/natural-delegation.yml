@@ -17,6 +17,8 @@ jobs:
         run: |
           python3 -m venv .ux-venv
           .ux-venv/bin/python -m pip install -e '.[test]'
+      - name: Remote native witness contract
+        run: .ux-venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_native_remote_witness.py -k 'not real_remote_witness_handoff'
       - name: Native research judgment contract
         run: .ux-venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_native_research.py
       - name: Native independent execution contract
@@ -32,10 +34,10 @@ jobs:
       - name: Project advance contract
         run: .ux-venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_native_feedback.py -k project_advance
       - name: Preparation and product regression
-        run: .ux-venv/bin/python -B -m pytest -q -ra -p no:cacheprovider tests/test_native_research.py tests/test_native_verification.py tests/test_native_work_link.py tests/test_native_feedback.py tests/test_native_delegation.py tests/test_autonomous_publication.py tests/test_independent_verification.py tests/test_autonomous_execution.py tests/test_autonomous_workspace.py tests/test_autonomous_cognition.py tests/test_generalized_development.py tests/test_native_context_media.py tests/test_semantic_discovery.py tests/test_project_discovery.py tests/test_effortless_delegation.py tests/test_chat_provisioning.py tests/test_product_admission.py tests/test_product_cli.py
+        run: .ux-venv/bin/python -B -m pytest -q -ra -p no:cacheprovider tests/test_native_remote_witness.py tests/test_native_research.py tests/test_native_verification.py tests/test_native_work_link.py tests/test_native_feedback.py tests/test_native_delegation.py tests/test_autonomous_publication.py tests/test_independent_verification.py tests/test_autonomous_execution.py tests/test_autonomous_workspace.py tests/test_autonomous_cognition.py tests/test_generalized_development.py tests/test_native_context_media.py tests/test_semantic_discovery.py tests/test_project_discovery.py tests/test_effortless_delegation.py tests/test_chat_provisioning.py tests/test_product_admission.py tests/test_product_cli.py
       - name: Isolated execution integration (trusted fixture only)
         run: |
           docker pull python:3.11-slim
           export CODEXIA_TEST_IMAGE_ID="$(docker image inspect python:3.11-slim --format '{{.Id}}')"
           echo "Fixture image: $CODEXIA_TEST_IMAGE_ID"
-          .ux-venv/bin/python -B -m pytest -q -ra -p no:cacheprovider tests/test_autonomous_execution.py::test_real_container_baseline_failure_then_candidate_success tests/test_independent_verification.py::test_real_differential_verification tests/test_native_verification.py::test_real_native_verification
+          .ux-venv/bin/python -B -m pytest -q -ra -p no:cacheprovider tests/test_autonomous_execution.py::test_real_container_baseline_failure_then_candidate_success tests/test_independent_verification.py::test_real_differential_verification tests/test_native_verification.py::test_real_native_verification tests/test_native_remote_witness.py::test_real_remote_witness_handoff
