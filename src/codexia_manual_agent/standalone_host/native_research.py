@@ -43,7 +43,34 @@ def result_path(root,slot):
     return folder(root,slot)/"result.json"
 
 
-def _context(job,plan,previous,receipt,read):
+def _history(root,slot):
+    """Read prior witness results after native_work._source validated history."""
+    rows=[]
+    for number in range(slot):
+        path=nv.result_path(root,number)
+        if not cp._exists(path):continue
+        saved=nd._read(path)
+        intent=nd._read(path.parent/"intent.json")
+        comparison=saved["comparison"]
+        compact={k:comparison[k] for k in ("transition","selected_test_bytes_sha256")}
+        for side in ("before","after"):
+            observation=comparison[side]
+            compact[side]={**{k:v for k,v in observation.items() if k!="output"},
+                           "output":observation["output"][:600],
+                           "truncated":observation["truncated"] or len(observation["output"])>600}
+        rows.append(dict(slot=number,publication=intent["publication"],image=intent["image"],
+                         comparison=compact,receipt_sha256=saved["sha256"]))
+    return rows
+
+
+def repeated_witness(root,slot,publication,digest,image):
+    return any(row["publication"]["tree"]==publication["tree"]
+               and row["image"]==image
+               and row["comparison"]["selected_test_bytes_sha256"]==digest
+               for row in _history(root,slot))
+
+
+def _context(job,plan,previous,receipt,read,*,root=None,slot=0):
     port=nd._port(plan,read)
     guard=lambda:nd._guard(plan,read)
     pub=previous["publication"]
@@ -68,6 +95,12 @@ def _context(job,plan,previous,receipt,read):
                  parent_receipt_sha256=receipt["sha256"],changes=changes,
                  omitted_changed_paths=len(paths)-len(chosen),
                  source_projection="bounded changed Python source/test excerpts")
+    if slot:
+        j.require(root is not None,"NATIVE_RESEARCH_HISTORY")
+        context.update(prior_experiments=_history(root,slot)[-3:],
+                       developer_report=receipt["text"][:1600],
+                       developer_report_truncated=len(receipt["text"])>1600,
+                       history_note="Historical observations apply only to the named revision; do not repeat an identical test on unchanged code without a new reason.")
     # Escaping/non-ASCII can enlarge a context. Trim whole rows, not exact excerpts.
     while changes and len(j.canonical(context).encode())>MAX_CONTEXT:
         changes.pop()
@@ -174,7 +207,7 @@ def propose(registry,wid,*,approve,progress=lambda _:None,read=None,client_for=N
                 j.require(intent==u.seal(_intent(job,previous,receipt,slot,context)),
                           "NATIVE_RESEARCH_INTENT_CHANGED")
             else:
-                context=_context(job,plan,previous,receipt,read)
+                context=_context(job,plan,previous,receipt,read,root=root,slot=slot)
                 body=_intent(job,previous,receipt,slot,context)
                 intent=u.seal(body)
                 progress("One new research conversation may propose a test or stop. "

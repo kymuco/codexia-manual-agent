@@ -51,13 +51,13 @@ class ProductService:
 
 
 def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,progress,
-                    follow_through_image=None,read=None,client_for=None,canonical=None,
+                    follow_through_image=None,follow_through_rounds=2,read=None,client_for=None,canonical=None,
                     research_client_for=None,research_canonical=None,run=None,sleep=None):
     """One foreground product journey using existing durable native operations.
 
     Optional follow-through has an explicit one-invocation budget: one initial
-    developer turn, one proposal-only research turn, one differential witness
-    pair and at most one feedback turn on the original draft. This is owner
+    developer turn and a bounded number of proposal-only research turns,
+    differential witness pairs and feedback turns on the original draft. This is owner
     consent to a bounded activity, not a provider ACL or standing authority.
     No arbitrary new task, merge, publication grant, or semantic completion.
     """
@@ -66,6 +66,8 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
         native_delegation as nd, native_work as nw, native_research as ns,
         native_verification as nv, native_feedback as nf, autonomous_execution as ae,
     )
+    j.require(type(follow_through_rounds) is int and 1<=follow_through_rounds<=3,
+              "PRODUCT_FOLLOW_THROUGH_BUDGET")
     if follow_through_image is not None:ae.image_id(follow_through_image)
     sleep=time.sleep if sleep is None else sleep
     admitted=False
@@ -73,9 +75,10 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
         nonlocal admitted
         if admitted:return
         if follow_through_image is not None:
-            progress("One bounded foreground Work: initial draft, one research proposal, "
-                     "at most two isolated unittest executions using the selected local image, "
-                     "and one evidence-based continuation of the same draft. "
+            progress(f"One bounded foreground Work: initial draft, up to {follow_through_rounds} "
+                     f"research proposals, {2*follow_through_rounds} isolated unittest executions "
+                     f"using the selected local image, and {follow_through_rounds} "
+                     "evidence-based continuations of the same draft. "
                      "Model-selected Python may execute in the existing isolated runner. "
                      "Native connector restrictions are instructions, not technical ACLs. "
                      "No merge, new project, live market or standing authority. "
@@ -109,38 +112,47 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
                     publication=current["publication"],goal_completed=False,
                     provider_scope_enforced=False,**extra)
     observed=observe()
-    if (follow_through_image is None or work["feedback_rounds"]!=0
-            or observed["state"] not in ("feedback_approval_required",
-                                         "research_witness_approval_required")):
+    if follow_through_image is None:
         return result(observed["state"],observation=observed)
-    # Never insert research behind an existing independent test or an
-    # unfinished feedback turn. Slot zero is the only authorized frontier.
     root=r.safe_path(activity)
-    if (nv.folder(root,0)/"intent.json").exists() and not ns.result_path(root,0).exists():
-        return result(observed["state"],observation=observed)
-    if (root/"feedback-v1"/"0001"/"round.json").exists():
-        return result(observed["state"],observation=observed)
-    research=ns.propose(registry,wid,approve=consent,progress=progress,read=read,
-                        client_for=research_client_for,canonical=research_canonical,
-                        expected_slot=0)
-    if research["state"]!="research_proposed":
-        return result(research["state"],research=research)
-    checked=nv.verify_native(registry,wid,follow_through_image,None,
-                             approve=consent,progress=progress,read=read,run=run,
-                             expected_slot=0)
-    # Only an observed exact witness may trigger this optional continuation.
-    # The original draft and current round are checked by the existing
-    # feedback admission path; neither the owner nor this composition chooses
-    # the developer's implementation or how it interprets the experiment.
-    feedback=nf.advance_project(registry,repository,approve=consent,progress=progress,
-                                read=read,client_for=client_for,canonical=canonical,
-                                expected_activity=activity,expected_round=1)
-    if feedback["state"]=="feedback_ci_pending":
-        for _ in range(12):
-            progress("Waiting for the existing feedback revision's CI; no resend.")
-            sleep(15)
-            observed=observe()
-            if observed["state"]!="feedback_ci_pending":break
-    observed=observe()
-    return result(observed["state"],research=research,verification=checked,
-                  feedback=feedback,observation=observed)
+    latest={}
+    while True:
+        work=link()
+        slot=work["feedback_rounds"]
+        eligible=("feedback_approval_required","research_witness_approval_required",
+                  "awaiting_new_evidence")
+        if observed["state"] not in eligible:
+            return result(observed["state"],observation=observed,**latest)
+        if slot>=follow_through_rounds:
+            return result("activity_budget_exhausted" if follow_through_rounds>1
+                          else observed["state"],observation=observed,**latest)
+        if (nv.folder(root,slot)/"intent.json").exists() and not ns.result_path(root,slot).exists():
+            return result(observed["state"],observation=observed,**latest)
+        if (root/"feedback-v1"/f"{slot+1:04d}"/"round.json").exists():
+            return result(observed["state"],observation=observed,**latest)
+        research=ns.propose(registry,wid,approve=consent,progress=progress,read=read,
+                            client_for=research_client_for,canonical=research_canonical,
+                            expected_slot=slot)
+        latest=dict(research=research)
+        if research["state"]!="research_proposed":
+            return result(research["state"],**latest)
+        if ns.repeated_witness(root,slot,research["publication"],
+                              research["proposal"]["witness_sha256"],follow_through_image):
+            return result("research_duplicate_experiment",**latest)
+        checked=nv.verify_native(registry,wid,follow_through_image,None,
+                                 approve=consent,progress=progress,read=read,run=run,
+                                 expected_slot=slot)
+        latest["verification"]=checked
+        feedback=nf.advance_project(registry,repository,approve=consent,progress=progress,
+                                    read=read,client_for=client_for,canonical=canonical,
+                                    expected_activity=activity,expected_round=slot+1)
+        latest["feedback"]=feedback
+        if feedback["state"]=="feedback_ci_pending":
+            for _ in range(12):
+                progress("Waiting for the existing feedback revision's CI; no resend.")
+                sleep(15)
+                observed=observe()
+                if observed["state"]!="feedback_ci_pending":break
+        observed=observe()
+        if link()["feedback_rounds"]!=slot+1:
+            return result(observed["state"],observation=observed,**latest)

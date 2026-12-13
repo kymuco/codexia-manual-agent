@@ -32,7 +32,7 @@ def add_parser(subparsers):
     execution=p.add_mutually_exclusive_group()
     execution.add_argument('--native-chat',action='store_true',help='Delegate one natural development request to a chat with its own GitHub connector')
     p.add_argument('--github-login',help='Explicit connector login for native-chat; must match the local observation account')
-    p.add_argument('--follow-through-image',help='Opt-in bounded native research, isolated verification and one feedback continuation with one consent')
+    p.add_argument('--follow-through-image',help='Opt-in native research and verification, up to two evidence-driven continuations with one consent')
     execution.add_argument('--remote',action='store_true',help='Develop and publish an exact draft without local code execution; observe repository CI')
     execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')

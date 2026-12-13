@@ -369,14 +369,16 @@ necessary. A historical activity cannot silently link another current project.
 
 An explicitly configured `--follow-through-image sha256:IMAGE_ID` opts into
 one foreground activity budget with a single START WORK confirmation: initial
-draft, one model-selected research proposal (or stop), at most one baseline /
-candidate isolated unittest pair and one evidence-triggered developer feedback
-on the same original draft. Existing checks and durable receipts govern each
+draft and up to two model-selected research proposals (or stop), two baseline /
+candidate isolated unittest pairs and two evidence-triggered developer feedback
+turns on the same original draft. The second judgment receives bounded prior
+witness observations and the latest developer report. Exact repeat tests on
+an unchanged tree and runner stop without another execution. A budget limit is
+reported separately from semantic readiness. Existing checks and durable receipts govern each
 operation. No new cognitive loop, provider, transport or standing grant.
 The owner authorizes model-selected witness code within the configured runner
 and understands native connector prompt scope is not a technical ACL. No
 automatic merge, semantic acceptance or new project objective. On re-entry,
-known outcomes are reused and fresh effects require fresh consent; later
-frontiers are not admitted by the initial bounded slice. A stop or a failure
+known outcomes are reused and fresh effects require fresh consent; frontiers beyond the selected budget are not admitted by the initial bounded slice. A stop or a failure
 may still require a human decision. This is a foreground product acceptance
 slice, not an always-on project owner.
