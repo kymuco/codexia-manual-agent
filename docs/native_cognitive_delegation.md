@@ -217,3 +217,10 @@ The projection is not a full checkout; dependencies and non-source resources
 may be absent. An unavailable runner blocks rather than invents evidence.
 The original remote-CI review path remains available for execution-independent
 hosts. No native write authority, new runtime or automatic review is admitted.
+
+The existing `runtime advance` automatically includes a bounded summary of
+the current frontier's validated witness receipt if no explicit operator
+evidence is supplied. The witness result is not an instruction or an effect
+admission. A recorded review pause still takes precedence. The ordinary
+feedback approval, durable request identity, and duplicate suppression remain
+in force. The observer reports the exit transition without dispatching a turn.

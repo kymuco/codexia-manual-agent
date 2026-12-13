@@ -298,10 +298,12 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
         # have been consumed. A historical success is not a fresh observation.
         read=nd.GhRead(repository,plan["branch"]) if read is None else read
         observed=_current(plan,read,previous)
-        from codexia_manual_agent.standalone_host import native_review as nr
+        from codexia_manual_agent.standalone_host import native_review as nr, native_verification as nv
         review=nr.read_review(root,job,previous,receipt,len(records))
+        verification=nv.read_result(root,job,previous,receipt,len(records))
         return dict(common,state="frontier_observed",round=len(records)+1,
-                    observation=_snapshot(observed),records=records,review=review)
+                    observation=_snapshot(observed),records=records,review=review,
+                    verification=verification)
 
 
 def advance_project(registry,repository,*,evidence="",evidence_head=None,approve,progress,
@@ -326,6 +328,7 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
     state=frontier["state"]
     if state not in ("feedback_pending","frontier_observed"):
         return dict(frontier,outer_feedback_requests=0) if observe_only else frontier
+    witness=None
     if state=="feedback_pending":
         record=frontier["record"]
         j.require(not evidence or (evidence==record["evidence"] and
@@ -357,6 +360,14 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
             return dict(state="ready_for_human_review",repository=repository,goal=frontier["goal"],
                         activity=frontier["activity"],publication=snapshot["publication"],
                         review=review["verification"],goal_completed=False,outer_feedback_requests=0)
+        # Use the already validated exact-current witness automatically if
+        # no explicit operator evidence was supplied. Its output is data;
+        # the original approval and continuation boundary remains unchanged.
+        if not evidence and frontier["verification"] is not None:
+            from codexia_manual_agent.standalone_host import native_verification as nv
+            witness=frontier["verification"]["comparison"]
+            evidence=nv.feedback_text(frontier["verification"])
+            evidence_head=head
         records=frontier["records"]
         ci_seen=any(row["observation"]==snapshot for row in records)
         operator_seen=not evidence or any(
@@ -369,9 +380,12 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
             return dict(state="feedback_budget_exhausted",repository=repository,
                         activity=frontier["activity"],goal_completed=False,outer_feedback_requests=0)
     if observe_only:
-        return dict(state="feedback_approval_required",repository=repository,goal=frontier["goal"],
-                    activity=frontier["activity"],round=frontier["round"],publication=snapshot["publication"],
-                    goal_completed=False,outer_feedback_requests=0)
+        out=dict(state="feedback_approval_required",repository=repository,goal=frontier["goal"],
+                 activity=frontier["activity"],round=frontier["round"],publication=snapshot["publication"],
+                 goal_completed=False,outer_feedback_requests=0)
+        if witness is not None:
+            out["independent_witness"]={k:witness[k] for k in ("transition","selected_test_bytes_sha256")}
+        return out
     return continue_activity(registry,frontier["activity"],round=frontier["round"],evidence=evidence,
                              expected_observation=snapshot,approve=approve,progress=progress,
                              read=read,client_for=client_for,canonical=canonical)
