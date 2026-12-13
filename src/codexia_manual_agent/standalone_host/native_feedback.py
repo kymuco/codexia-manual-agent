@@ -213,7 +213,7 @@ def _snapshot(observed):
     return {k:observed[k] for k in ("state","publication","ci","ci_exact_checkout_verified")}
 
 
-def _project_frontier(registry,repository,read):
+def _project_frontier(registry,repository,read,*,expected_activity=None):
     """Derive the frontier from existing claims and feedback receipts.
 
     Project ownership serializes reads of the journal. Do not acquire the
@@ -237,6 +237,7 @@ def _project_frontier(registry,repository,read):
         j.require(ident["registry"]==str(registry) and ident["repository"]==repository,
                   "PROJECT_SCOPE_CHANGED")
         root=r.safe_path(pc._job_root(ident))
+        j.require(expected_activity is None or str(root)==str(expected_activity),"PROJECT_ACTIVITY_CHANGED")
         job=nd._read(root/"job.json")
         _,history,_,_=pc._history(project,job)
         j.require(history and history[-1][0]==claim and job["sha256"]==claim["job_sha256"]
@@ -274,7 +275,8 @@ def _project_frontier(registry,repository,read):
                           and record["prior_publication"]==previous["publication"]
                           and record["observation"]["publication"]==previous["publication"],
                           "FEEDBACK_CHAIN_CHANGED")
-                return dict(common,state="feedback_pending",round=i,record=record)
+                return dict(common,state="feedback_pending",round=i,record=record,
+                            pending_approved=cp._exists(path/"approval.json"))
             out,receipt,record=_prior_round(path,job,plan,previous,receipt,i)
             previous=out["observation"]
             records.append(record)
@@ -287,7 +289,7 @@ def _project_frontier(registry,repository,read):
 
 
 def advance_project(registry,repository,*,evidence="",evidence_head=None,approve,progress,
-                    read=None,client_for=None,canonical=None):
+                    read=None,client_for=None,canonical=None,observe_only=False,expected_activity=None):
     """One evidence-triggered continuation, or truthful quiescence.
 
     This chooses the next existing round rather than a cognitive strategy.
@@ -301,10 +303,11 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
     j.require((not evidence and evidence_head is None) or
               (bool(evidence) and type(evidence_head) is str and nd.p.hex40(evidence_head)),
               "PROJECT_EVIDENCE_HEAD")
-    frontier=_project_frontier(registry,repository,read)
+    j.require(type(observe_only) is bool,"PROJECT_OBSERVATION_MODE")
+    frontier=_project_frontier(registry,repository,read,expected_activity=expected_activity)
     state=frontier["state"]
     if state not in ("feedback_pending","frontier_observed"):
-        return frontier
+        return dict(frontier,outer_feedback_requests=0) if observe_only else frontier
     if state=="feedback_pending":
         record=frontier["record"]
         j.require(not evidence or (evidence==record["evidence"] and
@@ -313,6 +316,10 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
         # replace a possibly effectful request.
         evidence=record["evidence"]
         snapshot=record["observation"]
+        if observe_only:
+            return dict(state="feedback_recovery_required" if frontier["pending_approved"] else "feedback_approval_required",
+                        repository=repository,activity=frontier["activity"],round=frontier["round"],
+                        goal_completed=False,outer_feedback_requests=0)
     else:
         snapshot=frontier["observation"]
         head=snapshot["publication"]["head"]
@@ -328,6 +335,10 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
         if frontier["round"]>MAX_ROUNDS:
             return dict(state="feedback_budget_exhausted",repository=repository,
                         activity=frontier["activity"],goal_completed=False,outer_feedback_requests=0)
+    if observe_only:
+        return dict(state="feedback_approval_required",repository=repository,goal=frontier["goal"],
+                    activity=frontier["activity"],round=frontier["round"],publication=snapshot["publication"],
+                    goal_completed=False,outer_feedback_requests=0)
     return continue_activity(registry,frontier["activity"],round=frontier["round"],evidence=evidence,
                              expected_observation=snapshot,approve=approve,progress=progress,
                              read=read,client_for=client_for,canonical=canonical)

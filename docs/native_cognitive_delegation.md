@@ -134,6 +134,34 @@ of provider-side scope. Imported evidence is not proof of semantic validity.
 The explicit link command is a transitional reconciliation boundary; older
 standalone experiments are not imported. Unattended execution is not enabled.
 
-Next: integrate this reconciliation at the existing lifecycle boundaries,
-then study bounded standing authority with effective provider scope and
-independent semantic completion admission.
+## Bounded standing observation
+
+The existing foreground host loop can observe registered native Works only:
+
+```sh
+codexia runtime serve --registry REG --native-observation-only --sweeps 12 --poll-seconds 60
+```
+
+This opt-in mode is mutually exclusive with managed execution within that
+loop. It neither ticks managed Works nor sends native messages. Each sweep
+reconciles already durable local evidence for current linked native Works,
+observes new GitHub evidence via the existing fixed GET adapter, and reports
+whether feedback needs approval, recovery, or no new evidence exists. Unknown
+or pending dispatches are not resumed. The original activity identity is
+rechecked before selecting evidence. Superseded Works are not advanced.
+The same host-loop lock is reused. There are at most 120 sweeps, with 30–300
+seconds between sweeps; this is not a wall-clock deadline or an HTTP request
+budget. The observer uses the actual configured gh credentials and does not
+send them to a model. Stop the foreground process to end observation.
+
+A single observation is also available via `runtime advance --observe-only`.
+No new feedback round or approval is created. Local evidence synchronization
+by the host loop is an authorized local write, not a remote effect.
+
+The existing program authority journal can enforce managed port effects,
+not the internal operations of an opaque native connector. The observer
+cannot establish provider-side scope, revoke a remote action, or grant
+unattended native write access. No standing native effect authority is
+admitted. No new executor, scheduler, WorkCompletion or background service
+is created. Future effectful standing authority requires an independently
+enforced scope and a new explicit owner admission.

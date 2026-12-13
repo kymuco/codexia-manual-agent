@@ -180,7 +180,7 @@ def inspect(root,*,timeline=False):
     return out
 
 
-def link_project(registry,repository):
+def link_project(registry,repository,*,expected_activity=None):
     """Register/synchronize one current settled native activity, entirely locally."""
     repository=d._repo(repository)
     registry,pilots=r.base(registry)
@@ -199,6 +199,7 @@ def link_project(registry,repository):
         j.require(ident["repository"]==repository and ident["registry"]==str(registry),
                   "NATIVE_WORK_PROJECT_CHANGED")
         activity=r.safe_path(pc._job_root(ident))
+        j.require(expected_activity is None or str(activity)==str(expected_activity),"PROJECT_ACTIVITY_CHANGED")
         job=nd._read(activity/"job.json")
         _,history,_,_=pc._history(project,job)
         j.require(history and history[-1][0]==claim and job["sha256"]==claim["job_sha256"],
@@ -234,3 +235,31 @@ def link_project(registry,repository):
                 EvidenceAdmission(store).record(store.snapshot(wid),ref)
         r.register(registry,root,session["session_sha256"])
         return inspect(root)
+
+
+def observe_registered(registry,wid,*,read=None):
+    """Observe one explicitly registered native Work; no chat or remote write.
+
+    Reconcile existing local evidence only. A pending approval or uncertain
+    dispatch is reported, never resumed by the observer. The selected activity
+    cannot be replaced by a different current claim between local reads.
+    """
+    view=r.status(registry,wid)
+    j.require(view["kind"]==KIND,"NATIVE_OBSERVER_KIND")
+    if view["observed_phase"]=="native_evidence_pending":
+        view=link_project(registry,view["repository"],expected_activity=view["activity"])
+        j.require(view.get("work_id")==wid,"NATIVE_OBSERVER_WORK_CHANGED")
+    common=dict(work_id=wid,repository=view["repository"],evidence_count=view["evidence_count"],
+                goal_completed=False,outer_feedback_requests=0,github_writes=0,
+                provider_scope_enforced=False)
+    if view["observed_phase"]=="native_superseded":
+        return dict(common,state="native_superseded")
+    if view["observed_phase"]=="native_recovery_required":
+        return dict(common,state="feedback_recovery_required")
+    def denied(*args,**kwargs):
+        raise j.Blocked("NATIVE_OBSERVER_EFFECT_DENIED")
+    observed=nf.advance_project(registry,view["repository"],observe_only=True,
+                               expected_activity=view["activity"],read=read,
+                               approve=denied,progress=denied,client_for=denied)
+    j.require(observed.get("outer_feedback_requests")==0,"NATIVE_OBSERVER_EFFECT")
+    return dict(observed,**common)

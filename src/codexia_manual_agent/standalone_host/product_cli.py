@@ -39,6 +39,7 @@ def add_parser(subparsers):
     p=command('advance');p.add_argument('--repository',required=True,help='Continue the current native project activity when new evidence exists')
     p.add_argument('--evidence',default='',help='Additional operator observations; requires exact evidence HEAD')
     p.add_argument('--evidence-head',help='Commit SHA to which the additional evidence applies')
+    p.add_argument('--observe-only',action='store_true',help='Observe the need for feedback without sending or creating a round')
     p=command('feedback');p.add_argument('--activity',type=Path,required=True,help='Existing native delegation activity returned by delegate')
     p.add_argument('--round',type=int,default=1,help='Explicit continuation round; repeat it to observe, not resend')
     p.add_argument('--evidence',default='',help='Additional operator observations, not new authority')
@@ -54,6 +55,7 @@ def add_parser(subparsers):
         p=command(name,work=name=='tick');p.add_argument('--steps',type=int,default=8)
         if name=='serve':
             p.add_argument('--sweeps',type=int,default=120);p.add_argument('--poll-seconds',type=int,default=5)
+            p.add_argument('--native-observation-only',action='store_true',help='Only observe linked native Works; no managed ticks or model sends; poll at least every 30 seconds')
     return parser
 
 
@@ -100,6 +102,7 @@ def dispatch(x,service):
     if action=='advance':
         from codexia_manual_agent.standalone_host import native_feedback as nf
         return nf.advance_project(x.registry,x.repository,evidence=x.evidence,evidence_head=x.evidence_head,
+                                  observe_only=x.observe_only,
                                   approve=lambda:confirm('START FEEDBACK'),
                                   progress=lambda msg:print(msg,file=sys.stderr,flush=True))
     if action=='feedback':
@@ -165,7 +168,8 @@ def dispatch(x,service):
     if action=='tick':return service.host.tick(x.registry,x.work,steps=x.steps)
     if action=='sweep':return service.host.sweep(x.registry,steps=x.steps)
     j.require(action=='serve','PRODUCT_CLI_ACTION')
-    service.host.serve(x.registry,sweeps=x.sweeps,poll_seconds=x.poll_seconds,steps=x.steps,emit=emit)
+    service.host.serve(x.registry,sweeps=x.sweeps,poll_seconds=x.poll_seconds,steps=x.steps,emit=emit,
+                       native_observation_only=x.native_observation_only)
     return None
 
 

@@ -158,13 +158,30 @@ class PersistentHost:
         return out
 
 
-    def serve(self,registry,*,sweeps=120,poll_seconds=5,steps=8,emit=print,sleep=time.sleep):
+    def observe_native(self,registry):
+        from codexia_manual_agent.standalone_host import native_work
+        out=[]
+        for wid in self.registry.ids(registry):
+            try:
+                if self.registry.entry(registry,wid)['kind']==native_work.KIND:
+                    out.append(native_work.observe_registered(registry,wid))
+            except Exception as exc:
+                out.append(dict(work_id=wid,state='native_observation_blocked',error_type=type(exc).__name__))
+        return out
+
+    def serve(self,registry,*,sweeps=120,poll_seconds=5,steps=8,emit=print,sleep=time.sleep,native_observation_only=False):
         j.require(type(sweeps) is int and 1<=sweeps<=10000 and type(poll_seconds) is int and 1<=poll_seconds<=300 and type(steps) is int and 1<=steps<=16,'HOST_SERVICE_BOUNDS')
+        j.require(type(native_observation_only) is bool,'NATIVE_OBSERVER_MODE')
+        if native_observation_only:
+            j.require(sweeps<=120 and poll_seconds>=30,'NATIVE_OBSERVER_BOUNDS')
         registry,_=registry_base(registry)
         # One service loop, while registry/root locks are released between slices.
         # Lock in separate directory: registry owner can still register/arm/revoke.
         loop=registry/'host-loop-v1';loop.mkdir(exist_ok=True);safe_path(loop)
         with self.owner_lock(loop):
             for index in range(sweeps):
-                emit(dict(sweep=index+1,works=self.sweep(registry,steps=steps)))
+                if native_observation_only:
+                    emit(dict(sweep=index+1,mode='native-observation-only',works=self.observe_native(registry)))
+                else:
+                    emit(dict(sweep=index+1,works=self.sweep(registry,steps=steps)))
                 if index+1<sweeps:sleep(poll_seconds)
