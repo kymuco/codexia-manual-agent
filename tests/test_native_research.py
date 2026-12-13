@@ -114,3 +114,52 @@ def test_research_respects_existing_review_pause(env,monkeypatch):
     with pytest.raises(j.Blocked,match="NATIVE_RESEARCH_REVIEWED"):
         research(env,linked,feedback,reviewer,lambda:pytest.fail("approval"))
     assert not reviewer.sends and len(chat.sends)==1 and not api.writes
+
+
+def test_research_pending_witness_is_not_developer_feedback(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_feedback as nf
+    linked,chat,api,approvals,feedback,*_=setup(env,monkeypatch)
+    reviewer=Reviewer()
+    research(env,linked,feedback,reviewer)
+    observed=nw.observe_registered(env[0],linked["work_id"],read=feedback.transport["read"])
+    assert observed["state"]=="research_witness_approval_required"
+    assert observed["research"]["question"]=="Does square(3) return nine?"
+    assert observed["outer_feedback_requests"]==0
+    out=nf.advance_project(env[0],env[2]["repository"],**feedback.transport)
+    assert out["state"]=="research_witness_approval_required"
+    assert len(chat.sends)==len(approvals)==1 and len(reviewer.sends)==1 and not api.writes
+
+
+def test_research_context_follows_matching_witness_into_feedback(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_feedback as nf
+    linked,chat,api,approvals,feedback,*_=setup(env,monkeypatch)
+    reviewer=Reviewer()
+    research(env,linked,feedback,reviewer)
+    def run(image,name,runner,target,snapshot):
+        return dict(status="completed",returncode=int(snapshot["variant"]=="baseline"),
+                    output="fixture observation",truncated=False)
+    nv.verify_native(env[0],linked["work_id"],IMAGE,None,
+                     approve=lambda:None,read=feedback.transport["read"],run=run)
+    result=nf.advance_project(env[0],env[2]["repository"],**feedback.transport)
+    assert result["state"]=="feedback_observed"
+    prompt=chat.sends[1][1]
+    assert "Does square(3) return nine?" in prompt
+    assert "Candidate does not return nine." in prompt
+    assert "self.assertEqual(square(3),9)" in prompt
+    assert "exit_1_to_0" in prompt and "fixture observation" in prompt
+    assert nw.link_project(env[0],env[2]["repository"])["evidence_count"]==6
+    assert len(chat.sends)==len(approvals)==2 and len(reviewer.sends)==1 and not api.writes
+
+
+def test_research_does_not_describe_different_manual_witness(env,monkeypatch):
+    from codexia_manual_agent.standalone_host import native_feedback as nf
+    linked,chat,api,approvals,feedback,*_=setup(env,monkeypatch)
+    research(env,linked,feedback,Reviewer())
+    def run(*args):
+        return dict(status="completed",returncode=0,output="manual observation",truncated=False)
+    nv.verify_native(env[0],linked["work_id"],IMAGE,WITNESS+b"\n# different witness\n",
+                     approve=lambda:None,read=feedback.transport["read"],run=run)
+    nf.advance_project(env[0],env[2]["repository"],**feedback.transport)
+    prompt=chat.sends[1][1]
+    assert "Does square(3) return nine?" not in prompt
+    assert "manual observation" in prompt and not api.writes
