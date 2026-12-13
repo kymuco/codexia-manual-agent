@@ -458,3 +458,23 @@ repository or its branch can never change externally. A broad ongoing
 project objective must not be accepted merely because one improvement
 is ready. Project-level delegation and autonomous successors are not
 admitted by this operation.
+
+
+## Model-selected successor Work
+
+`runtime continue-project --registry REG --work ACCEPTED_WORK --direction "project direction"`
+uses the exact accepted predecessor and an observed current main and previous
+PR state. One START PROJECT WORK confirmation admits a native read-only
+selection conversation and, if useful work is selected, one new isolated draft
+using the existing GitHub-only semantic journey. No task or file list is
+specified by the owner. The selector can instead stop, report a blocker, or
+request a material human decision. It must not treat unmerged prior changes
+as part of main. The selection receipt is durable, bound to the predecessor,
+direction and base. The new Work records the predecessor and selection origin;
+the predecessor remains completed. A stale base, competing activity or unknown
+dispatch is not replayed or silently replaced. No local target execution, new
+workflow, merge, previous draft mutation, or standing authority. Prompt scope
+is not a provider ACL. A stop is not project completion. This admits one
+successor draft, not indefinite project ownership; further delegation still
+needs appropriate authority. Model selection and CI are not independent
+behavioral proof.

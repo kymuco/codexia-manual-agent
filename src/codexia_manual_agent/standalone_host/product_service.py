@@ -52,7 +52,7 @@ class ProductService:
 
 def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,progress,
                     follow_through_image=None,follow_through_ci=False,follow_through_rounds=2,read=None,client_for=None,canonical=None,
-                    research_client_for=None,research_canonical=None,run=None,sleep=None):
+                    research_client_for=None,research_canonical=None,run=None,sleep=None,successor_origin=None):
     """One foreground product journey using existing durable native operations.
 
     Optional follow-through has an explicit one-invocation budget: one initial
@@ -98,6 +98,7 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
         admitted=True
     options=dict(attempt=attempt,login=login,approve=consent,progress=progress,
                  read=read,client_for=client_for,canonical=canonical)
+    if successor_origin is not None:options["successor_origin"]=successor_origin
     initial=nd.delegate(registry,repository,goal,auth_file,**options)
     # Pending CI is not a cognitive decision to stop. Observe the existing
     # dispatch until settled, blocked or cancelled in the semantic route.
@@ -214,3 +215,9 @@ def resume_native(registry,wid,*,approve,progress,read=None,client_for=None,cano
                            attempt=ident["attempt"],login=plan["execution"]["actor"],
                            approve=approve,progress=progress,read=read,client_for=client_for,
                            canonical=canonical,sleep=sleep,follow_through_ci=True)
+
+
+def continue_project(registry,wid,direction,**kwargs):
+    """Continue from an accepted Work without asking the owner for a task."""
+    from codexia_manual_agent.standalone_host.native_successor import select_and_continue
+    return select_and_continue(registry,wid,direction,**kwargs)

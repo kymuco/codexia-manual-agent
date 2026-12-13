@@ -499,9 +499,9 @@ def _successor_setup(env,monkeypatch,decision="work"):
     def run(**overrides):
         return ps.continue_project(env[0],previous["work_id"],
             "Make the numerical helpers more dependable.",
-            **dict(read=read,approve=lambda:approvals.append(True),progress=lambda _:None,
+            **dict(dict(read=read,approve=lambda:approvals.append(True),progress=lambda _:None,
                  selector_client_for=lambda *a,**k:selector,selector_canonical=selector.canonical,
-                 client_for=lambda *a,**k:worker,canonical=worker.canonical,**overrides))
+                 client_for=lambda *a,**k:worker,canonical=worker.canonical),**overrides))
     return previous,old_chat,api,approvals,selector,worker,run,read
 
 

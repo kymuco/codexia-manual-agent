@@ -182,6 +182,9 @@ def _guard_feedback(records,job):
         prior_job=_read(prior_root/"job.json")
         j.require(r.status(job["identity"]["registry"],nw._work_id(prior_job))["state"]=="completed",
                   "NATIVE_ACCEPTANCE_PENDING")
+    successor=prior_root/"successor-v1"
+    if cp._exists(successor/"turn"/"claimed.json"):
+        j.require(cp._exists(successor/"result.json"),"NATIVE_SUCCESSOR_PENDING")
     feedback=prior_root/"feedback-v1"
     if cp._exists(feedback):
         for path in r.safe_path(feedback).iterdir():

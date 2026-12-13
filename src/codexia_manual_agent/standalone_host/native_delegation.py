@@ -169,7 +169,7 @@ def observe(plan,read):
 
 
 def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress,
-             read=None,client_for=None,canonical=None):
+             read=None,client_for=None,canonical=None,successor_origin=None):
     repository=d._repo(repository)
     p.text(goal,1600)
     j.require(type(login) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,80}",login),"NATIVE_GITHUB_LOGIN")
@@ -193,6 +193,21 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
             rt.write_new(root/"job.json",job)
         project=pc.folder(job)
         with rt.owner(project):
+            from codexia_manual_agent.standalone_host import native_successor as successor
+            origin_path=root/successor.ORIGIN
+            origin=None
+            if cp._exists(origin_path):
+                origin=_read(origin_path)
+                j.require(successor_origin is None or u.seal(successor_origin)==origin,"SUCCESSOR_ORIGIN_CHANGED")
+                successor.validate_origin(registry,job,project,origin)
+            elif successor_origin is not None:
+                j.require(not cp._exists(root/"plan.json"),"SUCCESSOR_ORIGIN_LATE")
+                origin=successor.validate_origin(registry,job,project,u.seal(successor_origin))
+                _save(origin_path,successor_origin)
+            if origin is not None and not cp._exists(root/"plan.json"):
+                refs=read("repos/"+repository+"/git/matching-refs/heads/main")
+                j.require(any(x.get("ref")=="refs/heads/main" and x.get("object",{}).get("sha")==origin["base_commit"] for x in refs),
+                          "SUCCESSOR_BASIS_CHANGED")
             if cp._exists(root/"plan.json"):
                 plan=_read(root/"plan.json")
             else:
@@ -200,6 +215,10 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
             j.require(plan["job_sha256"]==job["sha256"] and plan["branch"]==_branch(job)
                       and plan["repository"]==repository and plan["execution"]["actor"]==login,
                       "NATIVE_PLAN_CHANGED")
+            if origin is not None:
+                j.require(plan["base_commit"]==origin["base_commit"] and plan["base_tree"]==origin["base_tree"]
+                          and plan["repository_id"]==origin["repository_id"] and login==origin["actor"],
+                          "SUCCESSOR_BASIS_CHANGED")
             turn=cp._folder(root/"native-turn")
             prompt=_prompt(job,plan)
             intent=_save(turn/"intent.json",dict(schema=SCHEMA,plan_sha256=plan["sha256"],

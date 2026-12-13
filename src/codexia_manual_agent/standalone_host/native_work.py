@@ -68,6 +68,13 @@ def _source(registry,activity):
               "NATIVE_WORK_SCOPE_CHANGED")
     refs=[_ref(root,job,root/"native-turn"/"receipt.json","chat-receipt"),
           _ref(root,job,root/"result.json","draft-observation")]
+    origin=None
+    if cp._exists(root/"successor-origin.json"):
+        origin=nd._read(root/"successor-origin.json")
+        index=next(i for i,pair in enumerate(history) if pair[0]==claim)
+        j.require(index>0 and history[index-1][0]["job_sha256"]==origin["predecessor_job_sha256"]
+                  and origin["child_identity_sha256"]==j.digest(ident), "NATIVE_SUCCESSOR_HISTORY")
+        refs.append(_ref(root,job,root/"successor-origin.json","successor-origin"))
     from codexia_manual_agent.standalone_host import native_review as nr, native_verification as nv, native_research as ns
     completed_rounds=0
     latest_judgment=None
@@ -131,7 +138,7 @@ def _source(registry,activity):
                 previous=previous,receipt=receipt,completed_rounds=completed_rounds,
                 review=review,unfinished=unfinished,latest_judgment=latest_judgment,
                 publication=previous["publication"],ci=previous["ci"],pending=pending,
-                current=history[-1][0]==claim)
+                current=history[-1][0]==claim,origin=origin)
     from codexia_manual_agent.standalone_host import native_completion as nc
     source["acceptance"]=nc.read_acceptance(source)
     if source["acceptance"] is not None:
@@ -213,6 +220,8 @@ def inspect(root,*,timeline=False):
              source_evidence_count=len(source["refs"]),roles=0,capabilities=0,
              pending_intents=[],pending_post_intents=[],role_handoffs_unresolved=[],
              capability_handoffs_unresolved=[])
+    if source["origin"] is not None:
+        out.update({k:source["origin"][k] for k in ("predecessor_work_id","predecessor_completion_id","selection_sha256")})
     if source["acceptance"] is not None:
         out.update(acceptance_basis="owner_attestation",independent_behavioral_verification=False,
                    acceptance_reason=source["acceptance"]["reason"])
