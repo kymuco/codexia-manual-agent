@@ -66,12 +66,23 @@ def inspect(root,*,timeline=False):
         return native_work.inspect(root,timeline=timeline)
     return observation.inspect(root,load_session=load_session,project_results=project_results,timeline=timeline)
 
+def _registry_loader(registry):
+    """Bind observational native sessions to their original registry."""
+    registry,_=base(registry)
+    def load(root):
+        row=load_session(root)
+        if row[3]=='native-observation':
+            j.require(row[0]['registry']==str(registry),'NATIVE_WORK_REGISTRY_CHANGED')
+        return row
+    return load
+
+
 def entry(registry,wid):
-    return storage.entry(registry,wid,load_session=load_session)
+    return storage.entry(registry,wid,load_session=_registry_loader(registry))
 
 
 def register(registry,root,approval):
-    return storage.register(registry,root,approval,load_session=load_session)
+    return storage.register(registry,root,approval,load_session=_registry_loader(registry))
 
 def status(registry,wid,*,timeline=False):return inspect(entry(registry,wid)['root'],timeline=timeline)
 
