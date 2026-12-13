@@ -28,7 +28,7 @@ class Chat(ChatFixture):
         return super().send(prompt,**kw)
 
 
-def prepare(env,monkeypatch,*,candidate_bytes=None):
+def prepare(env,monkeypatch,*,candidate_bytes=None,start=None):
     registry,_,req,api,_=env
     monkeypatch.setattr(u,"check_settings",u.validate_settings)
     read=DiscoveryRead(api)
@@ -61,7 +61,8 @@ def prepare(env,monkeypatch,*,candidate_bytes=None):
     chat=Chat(effect)
     transport=dict(read=get,client_for=lambda *a,**k:chat,canonical=chat.canonical,
                    progress=lambda _:None,approve=lambda:approvals.append(True))
-    original=nd.delegate(*args,attempt=ident["attempt"],login="owner",**transport)
+    begin=nd.delegate if start is None else start
+    original=begin(*args,attempt=ident["attempt"],login="owner",**transport)
     assert original["state"]=="draft_ci_passed"
     def feedback(round=1,evidence="",**kw):
         return nf.continue_activity(registry,Path(original["activity"]),round=round,
