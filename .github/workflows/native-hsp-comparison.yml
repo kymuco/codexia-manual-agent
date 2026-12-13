@@ -1,0 +1,60 @@
+name: Native versus managed behavioral witness
+on:
+  push:
+    branches: ["feature/execution-independent-autonomy"]
+    paths:
+      - 'experiments/native_comparison/**'
+      - '.github/workflows/native-hsp-comparison.yml'
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: verifier
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: kymuco/household-supply-planner
+          ref: b9d9b6120483c2462fadbf008b87de5e34e4b065
+          persist-credentials: false
+          path: baseline
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: kymuco/household-supply-planner
+          ref: a5f33ecc0a81908040f0b50e49968d083e833729
+          persist-credentials: false
+          path: managed
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: kymuco/household-supply-planner
+          ref: 1a25a9cd2b275233ca79bb7494e50905064cc9ca
+          persist-credentials: false
+          path: native
+      - name: Compare identical offline witnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = b9d9b6120483c2462fadbf008b87de5e34e4b065
+          test "$(git -C managed rev-parse HEAD)" = a5f33ecc0a81908040f0b50e49968d083e833729
+          test "$(git -C native rev-parse HEAD)" = 1a25a9cd2b275233ca79bb7494e50905064cc9ca
+          witness="$PWD/verifier/experiments/native_comparison/hsp_witness.py"
+          sha256sum "$witness"
+          image=python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+          docker pull "$image"
+          docker image inspect "$image" --format '{{.Id}}'
+          for variant in baseline managed native; do
+            timeout 60s docker run --rm --pull=never --network=none --read-only \
+              --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 \
+              --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 \
+              --mount "type=bind,src=$PWD/$variant/src,dst=/project/src,readonly" \
+              --mount "type=bind,src=$witness,dst=/witness.py,readonly" \
+              --env PYTHONPATH=/project/src --entrypoint python "$image" \
+              -B /witness.py > "$RUNNER_TEMP/$variant.json"
+          done
+          python3 verifier/experiments/native_comparison/compare.py \
+            "$RUNNER_TEMP/baseline.json" "$RUNNER_TEMP/managed.json" "$RUNNER_TEMP/native.json"
