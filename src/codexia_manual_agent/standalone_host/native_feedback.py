@@ -6,6 +6,7 @@ External permissions are not technically constrained by this prompt.
 """
 from codexia_manual_agent.standalone_host import (
     native_delegation as nd, project_cognition as pc, semantic_discovery as sd,
+    project_discovery as d,
     product_registry as r, local_storage as rt, chat_provisioning as cp,
     cwa_transport as u, program_authority as j,
 )
@@ -111,7 +112,7 @@ def _observe(plan,read,previous,path):
 
 
 def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
-                      read=None,client_for=None,canonical=None):
+                      read=None,client_for=None,canonical=None,expected_observation=None):
     j.require(type(round) is int and 1<=round<=MAX_ROUNDS,"FEEDBACK_ROUND")
     j.require(type(evidence) is str and len(evidence.encode("utf-8"))<=12000 and "\x00" not in evidence,
               "FEEDBACK_EVIDENCE")
@@ -161,10 +162,14 @@ def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
             else:
                 observed=_current(plan,read,previous)
                 # Only compact, bounded metadata; not a copy of repository code or logs.
-                snapshot={k:observed[k] for k in ("state","publication","ci","ci_exact_checkout_verified")}
+                snapshot=_snapshot(observed)
+                j.require(expected_observation is None or snapshot==expected_observation,
+                          "PROJECT_OBSERVATION_CHANGED")
                 record=nd._save(path/"round.json",dict(schema=SCHEMA,job_sha256=job["sha256"],round=round,
                     parent=receipt["anchor"],parent_receipt_sha256=receipt["sha256"],
                     prior_publication=previous["publication"],observation=snapshot,evidence=evidence))
+            j.require(expected_observation is None or record["observation"]==expected_observation,
+                      "PROJECT_OBSERVATION_CHANGED")
             turn=cp._folder(path/"turn")
             prompt=_prompt(job,plan,record)
             intent=_intent(job,plan,record)
@@ -202,3 +207,127 @@ def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
             if state=="feedback_observed":
                 nd._save(path/"result.json",dict(intent_sha256=intent["sha256"],receipt_sha256=actual["sha256"],result=result))
             return result
+
+
+def _snapshot(observed):
+    return {k:observed[k] for k in ("state","publication","ci","ci_exact_checkout_verified")}
+
+
+def _project_frontier(registry,repository,read):
+    """Derive the frontier from existing claims and feedback receipts.
+
+    Project ownership serializes reads of the journal. Do not acquire the
+    activity lock here: effectful continuation uses root -> project order.
+    The continuation revalidates the selected project, round and evidence
+    after this observation lock is released.
+    """
+    registry,pilots=r.base(registry)
+    project=pc.location(dict(identity=dict(registry=str(registry),repository=repository)))
+    empty=dict(state="no_native_activity",repository=repository,goal_completed=False)
+    if not cp._exists(project/"project.json"):
+        return empty
+    project=r.safe_path(project)
+    j.require(not project.is_relative_to(pilots),"PROJECT_STORAGE_SCOPE")
+    with rt.owner(project):
+        claims=sorted(path for path in project.iterdir() if path.name.endswith(".claim.json"))
+        if not claims:
+            return empty
+        claim=nd._read(claims[-1])
+        ident=claim["identity"]
+        j.require(ident["registry"]==str(registry) and ident["repository"]==repository,
+                  "PROJECT_SCOPE_CHANGED")
+        root=r.safe_path(pc._job_root(ident))
+        job=nd._read(root/"job.json")
+        _,history,_,_=pc._history(project,job)
+        j.require(history and history[-1][0]==claim and job["sha256"]==claim["job_sha256"]
+                  and job["identity"]==ident and root==sd._location(registry,ident)
+                  and not root.is_relative_to(pilots),"PROJECT_FRONTIER_CHANGED")
+        if job["schema"]!=nd.SCHEMA:
+            return dict(empty,reason="current_activity_not_native")
+        common=dict(repository=repository,goal=ident["goal"],activity=str(root),goal_completed=False)
+        if history[-1][1] is None:
+            return dict(common,state="initial_delegation_pending")
+        saved,receipt=pc._outcome(claim,"result")
+        previous=saved["result"]
+        plan=nd._read(root/"plan.json")
+        j.require(plan["job_sha256"]==job["sha256"] and plan["repository"]==repository
+                  and plan["branch"]==nd._branch(job)
+                  and previous["publication"]["branch"]==plan["branch"],"PROJECT_SCOPE_CHANGED")
+        folder=root/"feedback-v1"
+        entries=[]
+        if cp._exists(folder):
+            entries=sorted(r.safe_path(folder).iterdir())
+            j.require(len(entries)<=MAX_ROUNDS and all(
+                path.name==f"{i:04d}" and r.safe_path(path).is_dir()
+                for i,path in enumerate(entries,1)),"PROJECT_FEEDBACK_HISTORY")
+        records=[]
+        for i,path in enumerate(entries,1):
+            if not cp._exists(path/"result.json"):
+                j.require(i==len(entries),"PROJECT_FEEDBACK_GAP")
+                if not cp._exists(path/"round.json"):
+                    j.require(not any(path.iterdir()),"PROJECT_FEEDBACK_HISTORY")
+                    break
+                record=nd._read(path/"round.json")
+                j.require(record["schema"]==SCHEMA and record["job_sha256"]==job["sha256"]
+                          and record["round"]==i and record["parent"]==receipt["anchor"]
+                          and record["parent_receipt_sha256"]==receipt["sha256"]
+                          and record["prior_publication"]==previous["publication"]
+                          and record["observation"]["publication"]==previous["publication"],
+                          "FEEDBACK_CHAIN_CHANGED")
+                return dict(common,state="feedback_pending",round=i,record=record)
+            out,receipt,record=_prior_round(path,job,plan,previous,receipt,i)
+            previous=out["observation"]
+            records.append(record)
+        # Check the current actual GitHub state even when all evidence may
+        # have been consumed. A historical success is not a fresh observation.
+        read=nd.GhRead(repository,plan["branch"]) if read is None else read
+        observed=_current(plan,read,previous)
+        return dict(common,state="frontier_observed",round=len(records)+1,
+                    observation=_snapshot(observed),records=records)
+
+
+def advance_project(registry,repository,*,evidence="",evidence_head=None,approve,progress,
+                    read=None,client_for=None,canonical=None):
+    """One evidence-triggered continuation, or truthful quiescence.
+
+    This chooses the next existing round rather than a cognitive strategy.
+    It does not grant any new effect scope, parse the report into commands,
+    create a new task, or treat an unchanged candidate as goal completion.
+    """
+    repository=d._repo(repository)
+    j.require(type(evidence) is str and len(evidence.encode("utf-8"))<=12000
+              and "\x00" not in evidence and (not evidence or bool(evidence.strip())),
+              "FEEDBACK_EVIDENCE")
+    j.require((not evidence and evidence_head is None) or
+              (bool(evidence) and type(evidence_head) is str and nd.p.hex40(evidence_head)),
+              "PROJECT_EVIDENCE_HEAD")
+    frontier=_project_frontier(registry,repository,read)
+    state=frontier["state"]
+    if state not in ("feedback_pending","frontier_observed"):
+        return frontier
+    if state=="feedback_pending":
+        record=frontier["record"]
+        j.require(not evidence or (evidence==record["evidence"] and
+                  evidence_head==record["prior_publication"]["head"]),"PROJECT_PENDING_EVIDENCE_CHANGED")
+        # Recover exactly the earlier request rather than let new material
+        # replace a possibly effectful request.
+        evidence=record["evidence"]
+        snapshot=record["observation"]
+    else:
+        snapshot=frontier["observation"]
+        head=snapshot["publication"]["head"]
+        j.require(not evidence or evidence_head==head,"PROJECT_EVIDENCE_HEAD")
+        records=frontier["records"]
+        ci_seen=any(row["observation"]==snapshot for row in records)
+        operator_seen=not evidence or any(
+            row["prior_publication"]["head"]==head and row["evidence"]==evidence for row in records)
+        if ci_seen and operator_seen:
+            return dict(state="awaiting_new_evidence",repository=repository,goal=frontier["goal"],
+                        activity=frontier["activity"],publication=snapshot["publication"],
+                        goal_completed=False,outer_feedback_requests=0)
+        if frontier["round"]>MAX_ROUNDS:
+            return dict(state="feedback_budget_exhausted",repository=repository,
+                        activity=frontier["activity"],goal_completed=False,outer_feedback_requests=0)
+    return continue_activity(registry,frontier["activity"],round=frontier["round"],evidence=evidence,
+                             expected_observation=snapshot,approve=approve,progress=progress,
+                             read=read,client_for=client_for,canonical=canonical)

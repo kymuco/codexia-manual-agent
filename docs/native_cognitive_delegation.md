@@ -74,6 +74,38 @@ older standalone trial journals or register canonical Gen2 Work, prove
 checkout identity from CI metadata, enforce provider ACLs, or automatically
 recover a lost unobserved response.
 
-Next: integrate the actual provider acquisition witness and canonical Gen2
-activity/evidence linkage, then enable bounded evidence-triggered continuation
-without requiring the human to select each round.
+## Evidence-triggered project advancement
+
+```sh
+codexia runtime advance --registry REG --repository owner/repo
+codexia runtime advance --registry REG --repository owner/repo --evidence-head SHA --evidence 'New observed facts'
+```
+
+The current native activity is resolved from the existing validated project
+claim history, not a new index or user-entered chat/round ID. The first
+unconsumed CI observation, a new bound CI observation after a revision, or
+additional operator evidence on the exact current head can justify one
+continuation. The same observation and evidence do not trigger repeated
+chat turns. An approved unfinished round is recovered before another is
+considered; new evidence cannot replace a pending request. An unchanged
+frontier yields awaiting_new_evidence, not successful goal completion.
+A missing or non-native current activity does not create a chat. A pending
+initial delegation must be reconciled through its existing command.
+
+The route observes GitHub independently, validates prior receipts and
+rechecks the project and selected observation at continuation admission.
+It still uses the existing single-round approval and native permissions.
+The model selects its method, not the host. This is evidence-triggered
+advancement, not automatic semantic acceptance, an unattended scheduler,
+standing write authority, or full project ownership. Operator text is
+untrusted evidence; the head binding does not authenticate its claims.
+No new Gen2 Work completion is inferred.
+
+The independent HSP provider witness (run 49079439613) also confirmed the
+cost/price tradeoff with a fake HTTP transport: native used 4 vs managed
+12 transport calls for the second viable option, 0 vs 10 for covered-only,
+12 each on all failures, and 2 vs 12 when a later option was cheaper
+(90 vs 60 KGS). This is synthetic behavior, not live latency evidence.
+
+Next: durable Gen2 activity/evidence linkage and explicit bounded standing
+admission with effective provider scope before unattended continuation.
