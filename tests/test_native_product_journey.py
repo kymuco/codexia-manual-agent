@@ -103,6 +103,10 @@ class ContinuingReviewer(Reviewer):
         assert len(history)==1 and history[0]["comparison"]["transition"]=="exit_1_to_0"
         assert "actual fixture observation" in history[0]["comparison"]["before"]["output"]
         assert history[0]["publication"]["tree"]==material["publication"]["tree"]
+        assert history[0]["hypothesis"]["question"]=="Does square(3) return nine?"
+        assert history[0]["hypothesis"]["falsifier"]=="Candidate does not return nine."
+        assert history[0]["hypothesis"]["witness_sha256"]==history[0]["comparison"]["selected_test_bytes_sha256"]
+        assert history[0]["comparison"]["execution_origin"]["kind"]=="local_process_observation"
         assert "Keep the useful result" in material["developer_report"]
         if self.policy=="stop":
             return j.canonical(dict(binding=material["binding"],decision="stop",
