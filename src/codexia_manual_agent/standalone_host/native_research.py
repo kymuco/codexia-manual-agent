@@ -58,8 +58,22 @@ def _history(root,slot):
             compact[side]={**{k:v for k,v in observation.items() if k!="output"},
                            "output":observation["output"][:600],
                            "truncated":observation["truncated"] or len(observation["output"])>600}
-        rows.append(dict(slot=number,publication=intent["publication"],image=intent["image"],
-                         comparison=compact,receipt_sha256=saved["sha256"]))
+        compact["execution_origin"]=comparison.get("execution_origin",
+            dict(kind="local_process_observation",provider_provenance_verified=False))
+        row=dict(slot=number,publication=intent["publication"],image=intent["image"],
+                 comparison=compact,receipt_sha256=saved["sha256"])
+        proposal_path=result_path(root,number)
+        if cp._exists(proposal_path):
+            proposed=nd._read(proposal_path)
+            proposal=proposed["proposal"]
+            if (proposal["decision"]=="propose" and
+                    proposal["witness_sha256"]==comparison["selected_test_bytes_sha256"]):
+                row["hypothesis"]={k:proposal[k][:600] for k in ("question","falsifier","reason")}
+                row["hypothesis"].update(witness_sha256=proposal["witness_sha256"],
+                                         proposal_sha256=proposed["sha256"],
+                                         truncated_fields=[k for k in ("question","falsifier","reason")
+                                                           if len(proposal[k])>600])
+        rows.append(row)
     return rows
 
 
