@@ -83,10 +83,7 @@ def _source(registry,activity):
     folder=root/"feedback-v1"
     pending=False
     if cp._exists(folder):
-        entries=sorted(r.safe_path(folder).iterdir())
-        j.require(len(entries)<=nf.MAX_ROUNDS and all(
-            path.name==f"{i:04d}" and r.safe_path(path).is_dir()
-            for i,path in enumerate(entries,1)),"NATIVE_WORK_FEEDBACK_HISTORY")
+        entries=nf.feedback_entries(folder,"NATIVE_WORK_FEEDBACK_HISTORY")
         for i,path in enumerate(entries,1):
             if not cp._exists(path/"result.json"):
                 unfinished=True

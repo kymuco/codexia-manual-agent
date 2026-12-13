@@ -12,13 +12,14 @@ from codexia_manual_agent.standalone_host import (
 )
 
 SCHEMA="codexia.native-feedback.v1"
-MAX_ROUNDS=16
+JUDGMENT_MODE="native-semantic-v1"
+JUDGMENT_MARKER="CODEXIA_JUDGMENT:"
 TERMINAL=("draft_ci_passed","draft_ci_failed")
 
 
 def _prompt(job,plan,record):
     pub=record["prior_publication"]
-    return job["identity"]["goal"]+f"""
+    prompt=job["identity"]["goal"]+f"""
 
 Continue your previous work in this same conversation. Do not start a new
 task. Review the following observed GitHub metadata (not proof of exact
@@ -48,6 +49,72 @@ CI workflow changes, deployment, live market or purchase effects. Honor native
 approvals. No local target execution provided by Codexia. Report exact final
 head and unresolved gaps. Do not invent tests or declare Work completed.
 """
+
+
+    if "judgment_mode" not in record:
+        return prompt
+    j.require(record["judgment_mode"]==JUDGMENT_MODE,"FEEDBACK_JUDGMENT_MODE")
+    return prompt+"""
+
+You decide whether further work is useful; no preset number of iterations
+determines success. Investigate, revise your method, develop or verify using
+the available native tools in the same authorized draft. You may continue on
+unchanged code/CI if there is a concrete useful unresolved question or better
+method. Do not repeat a completed experiment or request just to stay active.
+Use existing GitHub CI for all target execution. Do not request owner decisions
+about ordinary implementation. Ask for human judgment only for a material
+choice, objective change or substantial consequence beyond existing authority.
+If blocked, describe the actual missing capability or evidence.
+A recommendation for review is not independent acceptance or WorkCompletion.
+
+After your natural report append exactly one final line:
+CODEXIA_JUDGMENT: {"decision":"continue|review|attention|blocked|stop","head":"exact final draft SHA","reason":"substantive rationale","next":null}
+Use one decision, not the list. For continue, next must be a concrete useful
+next investigation, revision or method. For attention, next must describe the
+owner-only question, recommendation and consequence of deferral. For review,
+blocked or stop, next is null. Review requires successful CI and a justified
+result; stop means further work is not useful, not necessarily success.
+Use the exact final draft HEAD, not the earlier head if you changed code.
+The final line conveys judgment only; it cannot grant or expand authority.
+"""
+
+
+def _judgment(report,observation):
+    """Interpret only explicit final metadata from the canonical model receipt.
+
+    Missing, malformed, contradictory or stale judgment is an operational
+    pause, never guessed from natural prose and never semantic completion.
+    """
+    head=observation["publication"]["head"]
+    unavailable=dict(decision="unavailable",head=head,
+                     reason="No valid exact-current model judgment.",next=None)
+    lines=[line.strip() for line in report.splitlines() if line.strip()]
+    markers=[line for line in lines if line.startswith(JUDGMENT_MARKER)]
+    if len(markers)!=1 or not lines or markers[0]!=lines[-1]:
+        return unavailable
+    try:
+        row=j.strict(markers[0][len(JUDGMENT_MARKER):].strip(),limit=8192)
+        j.require(set(row)=={"decision","head","reason","next"}
+                  and row["decision"] in ("continue","review","attention","blocked","stop")
+                  and row["head"]==head,"FEEDBACK_JUDGMENT")
+        nd.p.text(row["reason"],1600)
+        if row["decision"] in ("continue","attention"):
+            nd.p.text(row["next"],1600)
+        else:
+            j.require(row["next"] is None,"FEEDBACK_JUDGMENT")
+        j.require(row["decision"]!="review" or observation["state"]=="draft_ci_passed",
+                  "FEEDBACK_JUDGMENT_CI")
+        return row
+    except (j.Blocked,ValueError,TypeError,UnicodeError):
+        return unavailable
+
+
+def feedback_entries(folder,code):
+    # A minimum-width round name is an identity, not a round ceiling.
+    entries=sorted(r.safe_path(folder).iterdir(),key=lambda p:(len(p.name),p.name))
+    j.require(all(path.name==f"{i:04d}" and r.safe_path(path).is_dir()
+                  for i,path in enumerate(entries,1)),code)
+    return entries
 
 
 def _intent(job,plan,record):
@@ -80,6 +147,12 @@ def _prior_round(path,job,plan,previous,receipt,number):
               and result["observation"]["state"] in TERMINAL
               and result["observation"]["publication"]==nd._read(path/"draft-bound.json")["publication"],
               "FEEDBACK_RESULT_CHANGED")
+    if "judgment_mode" in record:
+        j.require(result.get("report")==actual["text"]
+                  and result.get("judgment")==_judgment(actual["text"],result["observation"]),
+                  "FEEDBACK_JUDGMENT_CHANGED")
+    else:
+        j.require("judgment" not in result,"FEEDBACK_JUDGMENT_CHANGED")
     return result,actual,record
 
 
@@ -113,9 +186,9 @@ def _observe(plan,read,previous,path):
 
 def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
                       read=None,client_for=None,canonical=None,expected_observation=None,
-                      reconcile_only=False):
-    j.require(type(reconcile_only) is bool,"FEEDBACK_RECONCILE_MODE")
-    j.require(type(round) is int and 1<=round<=MAX_ROUNDS,"FEEDBACK_ROUND")
+                      reconcile_only=False,semantic=False):
+    j.require(type(reconcile_only) is bool and type(semantic) is bool,"FEEDBACK_RECONCILE_MODE")
+    j.require(type(round) is int and round>=1,"FEEDBACK_ROUND")
     j.require(type(evidence) is str and len(evidence.encode("utf-8"))<=12000 and "\x00" not in evidence,
               "FEEDBACK_EVIDENCE")
     registry,pilots=r.base(registry)
@@ -175,9 +248,11 @@ def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
                 snapshot=_snapshot(observed)
                 j.require(expected_observation is None or snapshot==expected_observation,
                           "PROJECT_OBSERVATION_CHANGED")
-                record=nd._save(path/"round.json",dict(schema=SCHEMA,job_sha256=job["sha256"],round=round,
+                body=dict(schema=SCHEMA,job_sha256=job["sha256"],round=round,
                     parent=receipt["anchor"],parent_receipt_sha256=receipt["sha256"],
-                    prior_publication=previous["publication"],observation=snapshot,evidence=evidence))
+                    prior_publication=previous["publication"],observation=snapshot,evidence=evidence)
+                if semantic:body["judgment_mode"]=JUDGMENT_MODE
+                record=nd._save(path/"round.json",body)
             j.require(expected_observation is None or record["observation"]==expected_observation,
                       "PROJECT_OBSERVATION_CHANGED")
             turn=cp._folder(path/"turn")
@@ -218,6 +293,7 @@ def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
                         report=actual["text"],observation=observed,goal_completed=False,
                         provider_scope_enforced=False,outer_feedback_requests=1)
             if state=="feedback_observed":
+                if "judgment_mode" in record:result["judgment"]=_judgment(actual["text"],observed)
                 nd._save(path/"result.json",dict(intent_sha256=intent["sha256"],receipt_sha256=actual["sha256"],result=result))
             return result
 
@@ -270,11 +346,9 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
         folder=root/"feedback-v1"
         entries=[]
         if cp._exists(folder):
-            entries=sorted(r.safe_path(folder).iterdir())
-            j.require(len(entries)<=MAX_ROUNDS and all(
-                path.name==f"{i:04d}" and r.safe_path(path).is_dir()
-                for i,path in enumerate(entries,1)),"PROJECT_FEEDBACK_HISTORY")
+            entries=feedback_entries(folder,"PROJECT_FEEDBACK_HISTORY")
         records=[]
+        judgments=[]
         for i,path in enumerate(entries,1):
             if not cp._exists(path/"result.json"):
                 j.require(i==len(entries),"PROJECT_FEEDBACK_GAP")
@@ -294,6 +368,7 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
             out,receipt,record=_prior_round(path,job,plan,previous,receipt,i)
             previous=out["observation"]
             records.append(record)
+            judgments.append(dict(judgment=out.get("judgment"),observation=_snapshot(previous)))
         # Check the current actual GitHub state even when all evidence may
         # have been consumed. A historical success is not a fresh observation.
         read=nd.GhRead(repository,plan["branch"]) if read is None else read
@@ -303,14 +378,14 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
         research=ns.read_result(root,job,previous,receipt,len(records))
         verification=nv.read_result(root,job,previous,receipt,len(records))
         return dict(common,state="frontier_observed",round=len(records)+1,
-                    observation=_snapshot(observed),records=records,review=review,
+                    observation=_snapshot(observed),records=records,review=review,judgments=judgments,
                     verification=verification,research=research,
                     remote_pending=verification is None and cp._exists(nv.folder(root,len(records))/"remote-request.json"))
 
 
 def advance_project(registry,repository,*,evidence="",evidence_head=None,approve,progress,
                     read=None,client_for=None,canonical=None,observe_only=False,expected_activity=None,
-                    reconcile_known=False,expected_round=None):
+                    reconcile_known=False,expected_round=None,semantic=False):
     """One evidence-triggered continuation, or truthful quiescence.
 
     This chooses the next existing round rather than a cognitive strategy.
@@ -324,7 +399,7 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
     j.require((not evidence and evidence_head is None) or
               (bool(evidence) and type(evidence_head) is str and nd.p.hex40(evidence_head)),
               "PROJECT_EVIDENCE_HEAD")
-    j.require(type(observe_only) is bool and type(reconcile_known) is bool
+    j.require(type(semantic) is bool and type(observe_only) is bool and type(reconcile_known) is bool
               and (not reconcile_known or observe_only),"PROJECT_OBSERVATION_MODE")
     frontier=_project_frontier(registry,repository,read,expected_activity=expected_activity)
     state=frontier["state"]
@@ -384,16 +459,31 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
             evidence=nv.feedback_text(frontier["verification"],research=research)
             evidence_head=head
         records=frontier["records"]
+        judgments=frontier["judgments"]
+        latest=judgments[-1]["judgment"] if judgments else None
+        if latest is not None and not evidence:
+            # A model decision is not a grant or a canonical terminal event.
+            # It governs only whether the same-draft product journey continues.
+            states=dict(review="model_recommends_review",stop="model_stopped",
+                        attention="model_requests_attention",blocked="model_reports_blocker",
+                        unavailable="model_judgment_unavailable")
+            end=states.get(latest["decision"])
+            if latest["decision"]=="continue" and any(
+                    row["judgment"]==latest and row["observation"]==judgments[-1]["observation"]
+                    for row in judgments[:-1]):
+                end="semantic_continuation_stalled"
+            if end is not None:
+                return dict(state=end,repository=repository,goal=frontier["goal"],
+                            activity=frontier["activity"],publication=snapshot["publication"],
+                            judgment=latest,goal_completed=False,outer_feedback_requests=0)
         ci_seen=any(row["observation"]==snapshot for row in records)
         operator_seen=not evidence or any(
             row["prior_publication"]["head"]==head and row["evidence"]==evidence for row in records)
-        if ci_seen and operator_seen:
+        model_continues=latest is not None and latest["decision"]=="continue"
+        if ci_seen and operator_seen and not (semantic or (observe_only and model_continues)):
             return dict(state="awaiting_new_evidence",repository=repository,goal=frontier["goal"],
                         activity=frontier["activity"],publication=snapshot["publication"],
                         goal_completed=False,outer_feedback_requests=0)
-        if frontier["round"]>MAX_ROUNDS:
-            return dict(state="feedback_budget_exhausted",repository=repository,
-                        activity=frontier["activity"],goal_completed=False,outer_feedback_requests=0)
     if observe_only:
         out=dict(state="feedback_approval_required",repository=repository,goal=frontier["goal"],
                  activity=frontier["activity"],round=frontier["round"],publication=snapshot["publication"],
@@ -403,4 +493,4 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
         return out
     return continue_activity(registry,frontier["activity"],round=frontier["round"],evidence=evidence,
                              expected_observation=snapshot,approve=approve,progress=progress,
-                             read=read,client_for=client_for,canonical=canonical)
+                             read=read,client_for=client_for,canonical=canonical,semantic=semantic)

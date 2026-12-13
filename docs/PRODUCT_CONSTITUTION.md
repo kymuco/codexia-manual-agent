@@ -115,3 +115,16 @@ Do not require Docker, SSH or a local runner on the owner's computer.
 Local execution remains an explicitly selected optional capability, not a
 prerequisite for independent cognitive activity or repository delegation.
 Separate observation of CI from independent behavioral evidence.
+
+
+## Semantic continuation (2026-12-13)
+
+Do not use a prescribed number of iterations as a semantic decision to stop.
+Within admitted repository/draft authority, model judgment decides whether to
+investigate, revise the method, continue, recommend a result, request a material
+owner decision, or stop with an explanation. Unchanged CI is not proof that
+further investigation has no value. Separate cancellation, unknown effects,
+provider or resource outages and identical stalled decisions from completed
+work. Keep previous evidence and exact scope intact. Model judgment is not
+itself a new grant or independent proof of quality. No local target execution
+is required for the primary GitHub-only route.

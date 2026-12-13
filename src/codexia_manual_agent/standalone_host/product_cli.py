@@ -33,7 +33,7 @@ def add_parser(subparsers):
     execution.add_argument('--native-chat',action='store_true',help='Delegate one natural development request to a chat with its own GitHub connector')
     p.add_argument('--github-login',help='Explicit connector login for native-chat; must match the local observation account')
     follow=p.add_mutually_exclusive_group()
-    follow.add_argument('--follow-through-ci',action='store_true',help='Continue from existing GitHub CI evidence without local target execution')
+    follow.add_argument('--follow-through-ci',action='store_true',help='Model-directed continuation using GitHub CI only; no fixed iteration count')
     follow.add_argument('--follow-through-image',help='Optional local-runner research mode, not needed for GitHub CI')
     execution.add_argument('--remote',action='store_true',help='Develop and publish an exact draft without local code execution; observe repository CI')
     execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')

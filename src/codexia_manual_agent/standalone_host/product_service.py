@@ -77,8 +77,9 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
         nonlocal admitted
         if admitted:return
         if follow_through_ci:
-            progress(f"One bounded foreground Work: initial draft and at most {follow_through_rounds} "
-                     "evidence-triggered continuations on the same draft using existing GitHub CI. "
+            progress("One foreground Work: initial draft and model-directed continuation "
+                     "on the same draft using existing GitHub CI. No preset iteration limit. "
+                     "Stop on explicit model judgment, a genuine blocker or cancellation. "
                      "No local target execution, Docker, SSH, new workflow or merge. "
                      "Native connector restrictions are instructions, not technical ACLs. "
                      "CI metadata is not independent semantic verification. "
@@ -113,12 +114,15 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
     work=link()
     wid=work["work_id"]
     def observe():
-        return nw.observe_registered(registry,wid,read=read)
+        value=nw.observe_registered(registry,wid,read=read)
+        if value["state"]=="feedback_observed":value=nw.observe_registered(registry,wid,read=read)
+        return value
     def result(state,**extra):
         current=link()
         j.require(current["work_id"]==wid,"PRODUCT_WORK_CHANGED")
         if follow_through_ci:
             extra.update(verification_mode="github-ci-only",independent_behavioral_verification=False)
+            if "judgment" in extra.get("observation",{}):extra["judgment"]=extra["observation"]["judgment"]
         return dict(state=state,delegation=initial,work=current,work_id=wid,
                     publication=current["publication"],goal_completed=False,
                     provider_scope_enforced=False,**extra)
@@ -134,14 +138,14 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
                   "awaiting_new_evidence")
         if observed["state"] not in eligible:
             return result(observed["state"],observation=observed,**latest)
-        if slot>=follow_through_rounds:
+        if not follow_through_ci and slot>=follow_through_rounds:
             return result("activity_budget_exhausted" if follow_through_rounds>1
                           else observed["state"],observation=observed,**latest)
         if follow_through_ci:
             # No local or portable witness scheduling, no new research chat.
             # Continue only on an unconsumed CI observation. Do not silently
             # take over a previously started experiment or reviewed frontier.
-            if (observed["state"]!="feedback_approval_required"
+            if (observed["state"] not in ("feedback_approval_required","awaiting_new_evidence")
                     or ns.folder(root,slot).exists() or nv.folder(root,slot).exists()):
                 return result(observed["state"],observation=observed,**latest)
         elif (nv.folder(root,slot)/"intent.json").exists() and not ns.result_path(root,slot).exists():
@@ -164,7 +168,7 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
             latest["verification"]=checked
         feedback=nf.advance_project(registry,repository,approve=consent,progress=progress,
                                     read=read,client_for=client_for,canonical=canonical,
-                                    expected_activity=activity,expected_round=slot+1)
+                                    expected_activity=activity,expected_round=slot+1,semantic=follow_through_ci)
         latest["feedback"]=feedback
         if feedback["state"]=="feedback_ci_pending":
             for _ in range(12):

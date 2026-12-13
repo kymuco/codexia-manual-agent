@@ -397,3 +397,27 @@ observation quiesces, a pending/unknown operation is not replayed, and a
 previous review or experiment is not silently taken over. GitHub CI metadata
 is not independent behavioral verification. No new workflow or merge.
 The optional local experiment mode is separate, never an automatic fallback.
+
+
+## Semantic continuation for the GitHub-only product journey
+
+The two-round trial policy is superseded. With `--follow-through-ci`, the
+owner admits foreground work on the exact same isolated draft until the
+model recommends review, decides further work is not useful, identifies
+a real blocker, requests material human judgment, or the operator cancels.
+There is no feedback-round count used as a stopping criterion in this route.
+The model may continue an investigation on unchanged CI/code. Identical
+continuation judgment on identical observations is reported as a stalled
+operation, not a successful Work. GitHub-only target execution is unchanged.
+
+A new feedback record opts into native-semantic-v1. Its natural report ends
+with exact-head-bound judgment metadata, parsed from the canonical receipt.
+Historical records retain their original prompt digest and remain readable;
+legacy prose is not retroactively interpreted. Missing/invalid judgment
+pauses truthfully. Green CI and a recommendation for review are not
+independent behavioral verification or canonical WorkCompletion.
+An unknown dispatch is never automatically replayed. A fresh invocation
+requires consent for new effects; this remains foreground, same-draft
+activity, not a standing grant or a new-project-task scheduler. Operational
+polling may still return pending CI; no completion is inferred from that.
+The optional local-runner route is unchanged.
