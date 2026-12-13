@@ -669,3 +669,79 @@ def test_delivery_completion_recovers_without_false_owner_attestation(env,monkey
     result=nc.accept_delivery(env[0],wid,read=read,approve=lambda:pytest.fail("duplicate approval"))
     assert result["state"]=="completed" and result["acceptance_basis"]=="delegated_draft_delivery"
     assert not result["product_goal_verified"] and len(worker.sends)==2
+
+
+def test_project_responsibility_can_deliver_multiple_distinct_works_with_one_consent(env,monkeypatch):
+    import copy,json,re
+    from test_native_feedback import Chat
+    previous,old_chat,api,approvals,selector,worker,run,read=_successor_setup(env,monkeypatch)
+    original=selector.response_text
+    def choose(prompt):
+        data=json.loads(prompt.split("\nDATA:\n",1)[1])
+        binding=data.pop("binding")
+        assert data["delivery_policy"]=="reviewable-draft-v1"
+        if len(selector.sends)==1:return original(prompt)
+        if len(selector.sends)==2:
+            assert data["previous"]["publication"]["pr"]==8
+            return j.canonical(dict(binding=binding,decision="work",reason="Separate uncovered behavior.",
+                goal="Add a separate numerical comparison helper with tests."))
+        assert len(selector.sends)==3 and data["previous"]["publication"]["pr"]==9
+        assert {x["publication"]["pr"] for x in data["earlier_deliveries"]}=={7,8}
+        return j.canonical(dict(binding=binding,decision="stop",reason="All current useful independent drafts delivered.",goal=None))
+    selector.response_text=choose
+    def effect():
+        branch=re.search(r"codexia/dw92b/[0-9a-f-]{36}",worker2.sends[-1][1]).group()
+        api.next_tree=copy.deepcopy(api.base)
+        api.next_tree["src/comparison.py"]=dict(path="src/comparison.py",sha="4"*40,mode="100644",type="blob")
+        api.new_head="3"*40;api.new_tree="2"*40
+        api.commit_created=True;api.refs[branch]=api.new_head
+        api.pr=dict(number=9,state="open",draft=True,merged=False,
+            head=dict(ref=branch,sha=api.new_head,repo=dict(id=123)),
+            base=dict(ref="main",sha=api.git.commit,repo=dict(id=123)))
+    worker2=Chat(effect)
+    worker2.judgment=lambda _: "CODEXIA_JUDGMENT: "+j.canonical(dict(
+        decision="review",head=api.new_head,reason="Second draft ready.",next=None))
+    def read2(endpoint):
+        if endpoint.endswith("/pulls/9"):return copy.deepcopy(api.pr)
+        return read(endpoint)
+    out=ps.own_project(env[0],previous["work_id"],"Make the numerical helpers more dependable.",
+        approve=lambda:approvals.append(True),progress=lambda _:None,read=read2,
+        selector_client_for=lambda *a,**k:selector,selector_canonical=selector.canonical,
+        client_for=lambda *a,**k:worker if len(selector.sends)==1 else worker2,
+        canonical=worker.canonical)
+    assert out["state"]=="project_quiescent" and not out["project_completed"]
+    assert [x["publication"]["pr"] for x in out["delivered"]]==[8,9]
+    assert len(approvals)==3 and len(selector.sends)==3
+    assert len(worker.sends)==len(worker2.sends)==2 and not api.writes
+    for row in out["delivered"]:
+        status=r.status(env[0],row["work_id"])
+        assert status["state"]=="completed" and not status["product_goal_verified"]
+    again=ps.own_project(env[0],out["delivered"][-1]["work_id"],"Make the numerical helpers more dependable.",
+        approve=lambda:pytest.fail("new consent"),progress=lambda _:None,read=read2,
+        selector_client_for=lambda *a,**k:pytest.fail("reselect"),client_for=lambda *a,**k:pytest.fail("resend"))
+    assert again["state"]=="project_quiescent" and again["delivered"]==[]
+
+
+@pytest.mark.parametrize("stage",["selection","developer"])
+def test_responsibility_new_invocation_requires_consent_before_unsent_effect(env,monkeypatch,stage):
+    from codexia_manual_agent.standalone_host import chat_provisioning as cp
+    previous,old_chat,api,approvals,selector,worker,run,read=_successor_setup(env,monkeypatch)
+    kwargs=dict(progress=lambda _:None,read=read,selector_client_for=lambda *a,**k:selector,
+        selector_canonical=selector.canonical,client_for=lambda *a,**k:worker,canonical=worker.canonical)
+    original=cp._fresh_turn
+    def interrupt(path,intent,settings,prompt,*args,**kw):
+        if (stage=="selection" and "Choose the next useful work for this project" in prompt
+                or stage=="developer" and prompt.startswith("Deliver a reviewable isolated draft")):
+            raise RuntimeError("interrupted before dispatch")
+        return original(path,intent,settings,prompt,*args,**kw)
+    with monkeypatch.context() as m:
+        m.setattr(cp,"_fresh_turn",interrupt)
+        with pytest.raises(RuntimeError,match="interrupted before dispatch"):
+            ps.own_project(env[0],previous["work_id"],"Make the numerical helpers more dependable.",
+                           approve=lambda:approvals.append(True),**kwargs)
+    assert len(selector.sends)==(0 if stage=="selection" else 1) and not worker.sends
+    def decline():raise j.Blocked("DECLINED_NEW_INVOCATION")
+    with pytest.raises(j.Blocked,match="DECLINED_NEW_INVOCATION"):
+        ps.own_project(env[0],previous["work_id"],"Make the numerical helpers more dependable.",
+                       approve=decline,**kwargs)
+    assert len(selector.sends)==(0 if stage=="selection" else 1) and not worker.sends and not api.writes
