@@ -175,3 +175,34 @@ def test_observer_rejects_unexpected_frontier_without_send(env,monkeypatch):
         nf.advance_project(env[0],env[2]["repository"],observe_only=True,
                            expected_activity="different-activity",**feedback.transport)
     assert len(chat.sends)==len(approvals)==1 and not api.writes
+
+
+def test_observer_settles_known_feedback_when_ci_finishes(env,monkeypatch):
+    original,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    registry,_,req,_,_=env
+    linked=nw.link_project(registry,req["repository"])
+    response=chat.response_text
+    def revise(prompt):
+        api.new_head="9"*40
+        api.new_tree="7"*40
+        api.next_tree["src/math.py"]["sha"]="6"*40
+        api.refs[api.pr["head"]["ref"]]=api.new_head
+        api.pr["head"]["sha"]=api.new_head
+        api.mode="pending"
+        return response(prompt)
+    chat.response_text=revise
+    first=feedback()
+    assert first["state"]=="feedback_ci_pending"
+    assert r.status(registry,linked["work_id"])["observed_phase"]=="native_recovery_required"
+    waiting=nw.observe_registered(registry,linked["work_id"],read=feedback.transport["read"])
+    assert waiting["state"]=="feedback_ci_pending"
+    assert waiting["outer_feedback_requests"]==0
+    api.mode="normal"
+    settled=nw.observe_registered(registry,linked["work_id"],read=feedback.transport["read"])
+    assert settled["state"]=="feedback_observed"
+    assert settled["work_id"]==linked["work_id"] and settled["evidence_count"]==4
+    assert settled["outer_feedback_requests"]==0 and not settled["goal_completed"]
+    assert r.status(registry,linked["work_id"])["observed_phase"]=="native_observed"
+    fresh=nw.observe_registered(registry,linked["work_id"],read=feedback.transport["read"])
+    assert fresh["state"]=="feedback_approval_required"
+    assert len(chat.sends)==len(approvals)==2 and not api.writes
