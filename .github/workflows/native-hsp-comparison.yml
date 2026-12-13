@@ -41,6 +41,12 @@ jobs:
           ref: 4b207a12e22bb2c1a89c9a79b30eb5c82b75f87a
           persist-credentials: false
           path: candidate
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: kymuco/household-supply-planner
+          ref: 6670873e6aeb6f1197a802f1036a0bf071ff4e4c
+          persist-credentials: false
+          path: corrected
       - name: Compare identical offline witnesses
         shell: bash
         run: |
@@ -120,3 +126,23 @@ jobs:
           done
           python3 verifier/experiments/native_comparison/compare_candidate_reuse.py \
             "$RUNNER_TEMP/baseline-pr24.json" "$RUNNER_TEMP/candidate-pr24.json"
+      - name: Verify correction with unchanged independent witness
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C corrected rev-parse HEAD)" = 6670873e6aeb6f1197a802f1036a0bf071ff4e4c
+          test "$(git -C corrected rev-parse HEAD^{tree})" = dad8c7df3516480f63a901812b2a5e834529069f
+          witness="$PWD/verifier/experiments/native_comparison"
+          echo "6a5c3085e2858cd7fd95ea5cc94a054be7f1448af51f327399fcd77b6fb34933  $witness/candidate_reuse_witness.py" | sha256sum --check
+          image=python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+          timeout 60s docker run --rm --pull=never --network=none --read-only \
+            --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 \
+            --pids-limit=64 --memory=512m --memory-swap=512m --cpus=1 \
+            --mount "type=bind,src=$PWD/corrected/src,dst=/project/src,readonly" \
+            --mount "type=bind,src=$witness,dst=/witness,readonly" \
+            --env PYTHONPATH=/project/src --entrypoint python "$image" \
+            -B /witness/candidate_reuse_witness.py > "$RUNNER_TEMP/corrected-pr24.json"
+          python3 verifier/experiments/native_comparison/compare_candidate_reuse.py \
+            "$RUNNER_TEMP/baseline-pr24.json" "$RUNNER_TEMP/corrected-pr24.json"
+          python3 verifier/experiments/native_comparison/verify_pr24_correction.py \
+            "$RUNNER_TEMP/baseline-pr24.json" "$RUNNER_TEMP/candidate-pr24.json" "$RUNNER_TEMP/corrected-pr24.json"
