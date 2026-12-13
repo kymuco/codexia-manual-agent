@@ -95,3 +95,16 @@ fallback after a possibly effectful native turn. Native prompt scope is not
 a provider ACL; independent observation and real permissions remain separate.
 The real HSP PR #23 supports this direction; explicit opt-in remains until
 canonical lifecycle and authority limitations are addressed.
+
+
+## Product acceptance correction (2026-12-13)
+
+Freeze further transport/device work unless a real delegated project needs it.
+Do not call a new component or passing unit suite a product milestone.
+The primary path must consume one natural intention, register and maintain
+Work automatically, and spend a bounded owner-admitted activity budget without
+requiring stage commands, hand-carried evidence or repeated routine prompts.
+Measure actual end-to-end usefulness and owner active time against direct chat.
+A bounded foreground trial is not continuous responsibility: new work selection,
+provider-enforced authority, revocation and canonical terminal semantics remain
+explicit acceptance gaps. Never widen permissions to make a demo look autonomous.

@@ -140,7 +140,7 @@ def read_result(root,job,previous,receipt,slot):
     return result
 
 
-def propose(registry,wid,*,approve,progress=lambda _:None,read=None,client_for=None,canonical=None):
+def propose(registry,wid,*,approve,progress=lambda _:None,read=None,client_for=None,canonical=None,expected_slot=None):
     """One explicitly approved proposal-only model turn per settled frontier."""
     from codexia_manual_agent.standalone_host import native_work as nw
     view=r.status(registry,wid)
@@ -156,6 +156,7 @@ def propose(registry,wid,*,approve,progress=lambda _:None,read=None,client_for=N
         j.require(source["current"] and not source["pending"] and not source["unfinished"],
                   "NATIVE_RESEARCH_PENDING")
         previous,receipt,slot=(source[k] for k in ("previous","receipt","completed_rounds"))
+        j.require(expected_slot is None or slot==expected_slot,"PRODUCT_FRONTIER_CHANGED")
         path=folder(root,slot)
         existing=read_result(root,job,previous,receipt,slot)
         if existing is None:

@@ -153,7 +153,7 @@ def read_result(root,job,previous,receipt,slot):
 
 
 def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,read=None,run=None,
-                  remote=False,remote_receipt=None,import_approve=None,ssh=None):
+                  remote=False,remote_receipt=None,import_approve=None,ssh=None,expected_slot=None):
     """One owner-selected witness per settled frontier; no GitHub write or model call."""
     from codexia_manual_agent.standalone_host import native_work as nw
     from codexia_manual_agent.standalone_host import native_remote_witness as rw
@@ -177,6 +177,7 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
         j.require(source["current"] and not source["pending"] and not source["unfinished"],
                   "NATIVE_VERIFY_PENDING")
         previous,receipt,slot=(source[k] for k in ("previous","receipt","completed_rounds"))
+        j.require(expected_slot is None or slot==expected_slot,"PRODUCT_FRONTIER_CHANGED")
         if proposed:
             from codexia_manual_agent.standalone_host import native_research as ns
             research=ns.read_result(root,job,previous,receipt,slot)

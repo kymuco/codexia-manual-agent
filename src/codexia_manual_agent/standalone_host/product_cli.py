@@ -32,6 +32,7 @@ def add_parser(subparsers):
     execution=p.add_mutually_exclusive_group()
     execution.add_argument('--native-chat',action='store_true',help='Delegate one natural development request to a chat with its own GitHub connector')
     p.add_argument('--github-login',help='Explicit connector login for native-chat; must match the local observation account')
+    p.add_argument('--follow-through-image',help='Opt-in bounded native research, isolated verification and one feedback continuation with one consent')
     execution.add_argument('--remote',action='store_true',help='Develop and publish an exact draft without local code execution; observe repository CI')
     execution.add_argument('--runner-image',help='Use autonomous workspace and exact draft publication with optional local tests in a trusted image')
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
@@ -83,14 +84,16 @@ def dispatch(x,service):
     if action=='catalog':return a.catalog()
     if action=='init':return dict(registry=str(r.init(x.registry,x.pilots)))
     if action=='delegate':
+        j.require(x.follow_through_image is None or (x.repository is not None and x.native_chat),'PRODUCT_FOLLOW_THROUGH_NATIVE_ONLY')
         if x.repository is not None:
             from codexia_manual_agent.standalone_host.project_discovery import delegate_repository
             j.require(x.auth_file is not None,'DISCOVERY_AUTH_FILE_REQUIRED')
             if x.native_chat:
-                from codexia_manual_agent.standalone_host import native_delegation as nd
+                from codexia_manual_agent.standalone_host.product_service import delegate_native
                 j.require(x.github_login is not None,'NATIVE_GITHUB_LOGIN_REQUIRED')
-                return nd.delegate(x.registry,x.repository,x.goal,str(x.auth_file.absolute()),attempt=x.attempt,
-                                   login=x.github_login,approve=lambda:confirm('START NATIVE'),
+                return delegate_native(x.registry,x.repository,x.goal,str(x.auth_file.absolute()),attempt=x.attempt,
+                                   login=x.github_login,approve=lambda:confirm('START WORK' if x.follow_through_image else 'START NATIVE'),
+                                   follow_through_image=x.follow_through_image,
                                    progress=lambda msg:print(msg,file=sys.stderr,flush=True))
             j.require(x.github_login is None,'NATIVE_GITHUB_LOGIN_ONLY')
             if x.remote or x.runner_image is not None:

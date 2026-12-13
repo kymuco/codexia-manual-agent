@@ -358,3 +358,25 @@ worker code, machine integrity, or independent test meaning. The source
 capsule may contain sensitive data even when GitHub is public; review before
 approving transfer. The fixed endpoint is not portable across different
 worker state directories and there is no global exactly-once guarantee.
+
+
+## One-intention product journey
+
+The existing native `runtime delegate` entrypoint observes pending initial CI
+for a bounded interval and automatically links a settled draft to canonical Work.
+The result includes the current Work and observation; no link-native command is
+necessary. A historical activity cannot silently link another current project.
+
+An explicitly configured `--follow-through-image sha256:IMAGE_ID` opts into
+one foreground activity budget with a single START WORK confirmation: initial
+draft, one model-selected research proposal (or stop), at most one baseline /
+candidate isolated unittest pair and one evidence-triggered developer feedback
+on the same original draft. Existing checks and durable receipts govern each
+operation. No new cognitive loop, provider, transport or standing grant.
+The owner authorizes model-selected witness code within the configured runner
+and understands native connector prompt scope is not a technical ACL. No
+automatic merge, semantic acceptance or new project objective. On re-entry,
+known outcomes are reused and fresh effects require fresh consent; later
+frontiers are not admitted by the initial bounded slice. A stop or a failure
+may still require a human decision. This is a foreground product acceptance
+slice, not an always-on project owner.

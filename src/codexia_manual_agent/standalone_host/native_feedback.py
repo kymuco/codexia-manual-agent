@@ -310,7 +310,7 @@ def _project_frontier(registry,repository,read,*,expected_activity=None):
 
 def advance_project(registry,repository,*,evidence="",evidence_head=None,approve,progress,
                     read=None,client_for=None,canonical=None,observe_only=False,expected_activity=None,
-                    reconcile_known=False):
+                    reconcile_known=False,expected_round=None):
     """One evidence-triggered continuation, or truthful quiescence.
 
     This chooses the next existing round rather than a cognitive strategy.
@@ -328,6 +328,7 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
               and (not reconcile_known or observe_only),"PROJECT_OBSERVATION_MODE")
     frontier=_project_frontier(registry,repository,read,expected_activity=expected_activity)
     state=frontier["state"]
+    j.require(expected_round is None or frontier.get("round")==expected_round,"PRODUCT_FRONTIER_CHANGED")
     if state not in ("feedback_pending","frontier_observed"):
         return dict(frontier,outer_feedback_requests=0) if observe_only else frontier
     witness=None
