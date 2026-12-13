@@ -190,3 +190,30 @@ or grant effects. The trusted mapping between the verifier's code and the
 target remains an owner judgment. No broad search for successful workflows,
 no model dispatch and no target write. A ready-for-review pause is not
 WorkCompletion. The full earlier descriptor remains supported.
+
+## Native differential witness execution (optional local runner)
+
+```sh
+codexia runtime verify-native --registry REG --work WORK_ID --witness independent_test.py --runner-image sha256:IMAGE_ID
+```
+
+Before a review pause is recorded, an owner-selected external unittest file
+can be executed against source projections of the exact base and draft head.
+The existing Git readback and blob-byte validation pin both trees. Existing
+project tests are excluded from the projection, and the same witness bytes
+are inserted at a reserved path in both snapshots. All omitted files and
+snapshot digests are recorded. The existing isolated Python container runner
+and its durable claim/receipt contract are reused: no host mount, network,
+image pull, credentials, arbitrary shell or model dispatch. Unknown outcomes
+are not replayed. A single approved experiment per settled frontier bounds
+the local work. Repeat with the same input to read known outcomes. The result
+is appended to the same canonical Work before an optional review record;
+new experiments cannot be inserted retrospectively into reviewed history.
+
+This is owner-selected differential execution, not autonomous witness design.
+The exit transition is not proof of meaningful test collection, independence
+from candidate code running in the same interpreter, or semantic completion.
+The projection is not a full checkout; dependencies and non-source resources
+may be absent. An unavailable runner blocks rather than invents evidence.
+The original remote-CI review path remains available for execution-independent
+hosts. No native write authority, new runtime or automatic review is admitted.

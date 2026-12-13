@@ -68,9 +68,12 @@ def _source(registry,activity):
               "NATIVE_WORK_SCOPE_CHANGED")
     refs=[_ref(root,job,root/"native-turn"/"receipt.json","chat-receipt"),
           _ref(root,job,root/"result.json","draft-observation")]
-    from codexia_manual_agent.standalone_host import native_review as nr
+    from codexia_manual_agent.standalone_host import native_review as nr, native_verification as nv
     completed_rounds=0
     unfinished=False
+    verification=nv.read_result(root,job,previous,receipt,0)
+    if verification is not None:
+        refs.append(_ref(root,job,nv.result_path(root,0),"independent-witness"))
     review=nr.read_review(root,job,previous,receipt,0)
     if review is not None:
         refs.append(_ref(root,job,nr.path_for(root,0),"independent-review"))
@@ -108,6 +111,9 @@ def _source(registry,activity):
             refs.extend((_ref(root,job,path/"turn"/"receipt.json","chat-receipt"),
                          _ref(root,job,path/"result.json","draft-observation")))
             completed_rounds=i
+            verification=nv.read_result(root,job,previous,receipt,i)
+            if verification is not None:
+                refs.append(_ref(root,job,nv.result_path(root,i),"independent-witness"))
             review=nr.read_review(root,job,previous,receipt,i)
             if review is not None:
                 refs.append(_ref(root,job,nr.path_for(root,i),"independent-review"))
