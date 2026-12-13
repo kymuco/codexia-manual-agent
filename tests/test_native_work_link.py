@@ -321,7 +321,6 @@ def test_review_discovery_resolves_exact_run_without_duplicate_review(env,monkey
 
 @pytest.mark.parametrize("case",["missing","ambiguous","truncated","pending","failed","rerun","wrong_commit","wrong_repository","wrong_job","wrong_step"])
 def test_review_discovery_blocks_unproven_runs(env,monkeypatch,case):
-    import copy
     from codexia_manual_agent.standalone_host import native_review as nr
     _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
     registry,_,req,_,_=env
@@ -339,7 +338,10 @@ def test_review_discovery_blocks_unproven_runs(env,monkeypatch,case):
     if case=="wrong_repository":run["head_repository"]["id"]=789
     if case=="wrong_job":job["name"]="other"
     if case=="wrong_step":job["steps"][0]["name"]="other"
-    with pytest.raises(j.Blocked,match="NATIVE_REVIEW_"):
+    expected=("NATIVE_REVIEW_DISCOVERY_RUN" if case in ("missing","ambiguous","truncated") else
+              "NATIVE_REVIEW_DISCOVERY_JOB" if case=="wrong_job" else
+              "NATIVE_REVIEW_STEP" if case=="wrong_step" else "NATIVE_REVIEW_RUN")
+    with pytest.raises(j.Blocked,match=expected):
         nr.record_review(registry,linked["work_id"],descriptor,read=feedback.transport["read"],
                          verifier_read=data.__getitem__,approve=lambda:pytest.fail("unproven review"))
     assert r.status(registry,linked["work_id"])["evidence_count"]==2

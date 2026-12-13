@@ -168,3 +168,25 @@ unattended native write access. No standing native effect authority is
 admitted. No new executor, scheduler, WorkCompletion or background service
 is created. Future effectful standing authority requires an independently
 enforced scope and a new explicit owner admission.
+
+## Independent review discovery (read-only)
+
+The existing `runtime review --registry REG --work WORK_ID --verification FILE`
+accepts either the full `codexia.native-review-verifier.v1` descriptor or a
+`codexia.native-review-discovery.v1` descriptor with the same fields except
+`run_id` and `job_id`. The owner still selects a trusted verifier commit,
+workflow and named job/step for an exact target repository, head and tree.
+The host resolves exactly one push run for the pinned workflow and commit,
+checks the full count without filtering for success, resolves exactly one
+named job, then reads the exact run and job metadata through the existing
+verification path. Zero, multiple, incomplete, pending, failed or retried
+runs do not become successful evidence. Only fixed GETs are admitted. The
+resolved descriptor is rechecked after approval; the durable v1 review
+record is unchanged, so an existing identical review is idempotent.
+
+This removes manual lookup of ephemeral run/job IDs; it does not choose the
+semantic experiment, launch a workflow, prove target checkout from metadata,
+or grant effects. The trusted mapping between the verifier's code and the
+target remains an owner judgment. No broad search for successful workflows,
+no model dispatch and no target write. A ready-for-review pause is not
+WorkCompletion. The full earlier descriptor remains supported.

@@ -1,0 +1,13 @@
+{
+  "schema": "codexia.native-review-discovery.v1",
+  "target_repository": "kymuco/household-supply-planner",
+  "target_head": "6670873e6aeb6f1197a802f1036a0bf071ff4e4c",
+  "target_tree": "dad8c7df3516480f63a901812b2a5e834529069f",
+  "verifier_repository": "kymuco/codexia-manual-agent",
+  "verifier_repository_id": 1355983280,
+  "verifier_commit": "64be0432166705c6439942b8ea522cfb6997d57a",
+  "workflow_id": 451972921,
+  "workflow_path": ".github/workflows/native-hsp-comparison.yml",
+  "job_name": "witness",
+  "step_name": "Verify correction with unchanged independent witness"
+}
