@@ -44,6 +44,7 @@ def add_parser(subparsers):
     remote=p.add_mutually_exclusive_group()
     remote.add_argument('--remote-export',action='store_true',help='Prepare portable request, no execution')
     remote.add_argument('--remote-result',type=Path,help='Import receipt from a separately trusted worker')
+    remote.add_argument('--ssh-profile',type=Path,help='Explicit trusted SSH witness worker profile')
     p=command('review',work=True);p.add_argument('--verification',type=Path,required=True,help='Owner-selected exact verifier/target descriptor; optionally discover run and job IDs')
     p=command('advance');p.add_argument('--repository',required=True,help='Continue the current native project activity when new evidence exists')
     p.add_argument('--evidence',default='',help='Additional operator observations; requires exact evidence HEAD')
@@ -120,11 +121,15 @@ def dispatch(x,service):
                 witness=source.read(nv.MAX_WITNESS_BYTES+1)
         from codexia_manual_agent.standalone_host import native_remote_witness as rw
         remote_receipt=None if x.remote_result is None else rw.read_receipt(x.remote_result)
+        ssh=None
+        if x.ssh_profile is not None:
+            from codexia_manual_agent.standalone_host import native_ssh_witness as sw
+            ssh=sw.Transport(sw.Profile(rt.read_json(r.safe_path(x.ssh_profile))))
         return nv.verify_native(x.registry,x.work,x.runner_image,witness,
                                 approve=lambda:confirm('VERIFY NATIVE'),
                                 progress=lambda msg:print(msg,file=sys.stderr,flush=True),
-                                remote=x.remote_export or x.remote_result is not None,
-                                remote_receipt=remote_receipt,
+                                remote=x.remote_export or x.remote_result is not None or ssh is not None,
+                                remote_receipt=remote_receipt,ssh=ssh,
                                 import_approve=lambda:confirm('IMPORT REMOTE'))
     if action=='review':
         from codexia_manual_agent.standalone_host import native_review as nr

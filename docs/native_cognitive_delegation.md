@@ -296,3 +296,62 @@ the portable handoff in a trusted test job; it is not a live provider service.
 A worker running in a different state root may execute the same request again;
 there is no distributed exactly-once guarantee. Unknown container effects
 are fenced within the retained worker state. No semantic completion follows.
+
+## Trusted SSH witness transport (opt-in)
+
+The portable worker can be reached using OpenSSH instead of copying files.
+Runplane's canonical process SDK is not a network transport; no Runplane
+surface is changed. This adapter uses the existing portable worker, not a
+new service or an arbitrary remote shell. The operator must configure a
+trusted dedicated account on a Linux Docker host (or a Linux environment
+on a PC), with a single forced command and no forwarding or PTY. Use a
+separate credential; do not reuse general remote administration access.
+
+The forced command is an absolute, installed Python executable invoking
+`-I -m codexia_manual_agent.standalone_host.native_ssh_witness` with fixed
+server-side `--state`, `--repository`, `--repository-id`, and `--image`.
+The state directory must already exist and persist across connections.
+Configure this in the host's SSH account/key restrictions (e.g. an
+OpenSSH authorized_keys restrict,command= entry); the worker rejects
+SSH_ORIGINAL_COMMAND other than codexia-witness-v1. No setup is automatic.
+Keep the installed worker revision and image trusted, and restrict account
+access to the dedicated state and required Docker execution. Docker daemon
+access is highly privileged; this is not a multi-tenant hostile-user service.
+
+Client profile (owner-created, absolute paths; independently verify host
+keys out of band, never accept unknown or changed keys automatically):
+
+```json
+{
+  "schema":"codexia.ssh-witness-profile.v1",
+  "host":"worker.example",
+  "user":"witness",
+  "port":22,
+  "known_hosts":"/absolute/path/to/pinned_known_hosts",
+  "identity_file":"/absolute/path/to/dedicated_key"
+}
+```
+
+```sh
+codexia runtime verify-native --registry REG --work WORK_ID --proposed --runner-image sha256:IMAGE_ID --ssh-profile worker.json
+```
+
+The exact source and witness are sent only after VERIFY NATIVE approval.
+The endpoint identity and key-file path digest (not private key bytes) are
+bound to the existing intent. Strict host-key checking, explicit identity,
+no agent forwarding or inherited SSH config, fixed command and bounded
+binary messages are used. One execute claim is durable before any transfer.
+If the response is lost, repeat the same command: only an observe request
+is sent; it reads an existing remote receipt without starting a container.
+A missing receipt remains pending; no automatic resubmission is allowed.
+The local receipt is imported automatically after validating request identity
+and the stored SSH observation, using the same native evidence and feedback.
+No automatic GitHub write, model dispatch, merge or semantic completion.
+
+The test suite uses an in-process protocol exchange and real Docker fixtures
+in CI, not an actual SSH server connection. A successful SSH channel checks
+host identity under the operator's known_hosts trust; it does not attest
+worker code, machine integrity, or independent test meaning. The source
+capsule may contain sensitive data even when GitHub is public; review before
+approving transfer. The fixed endpoint is not portable across different
+worker state directories and there is no global exactly-once guarantee.

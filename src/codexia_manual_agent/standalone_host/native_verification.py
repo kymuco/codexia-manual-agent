@@ -76,14 +76,18 @@ def _action(variant):
     return dict(decision="test",runner="unittest",target=TARGET,variant=variant)
 
 
-def _intent_body(job,previous,receipt,slot,image,witness_sha256,pins,transport=None):
+def _intent_body(job,previous,receipt,slot,image,witness_sha256,pins,transport=None,endpoint=None):
     body=dict(schema=SCHEMA,job_sha256=job["sha256"],slot=slot,
                 receipt_sha256=receipt["sha256"],publication=previous["publication"],
                 image=image,witness_sha256=witness_sha256,snapshots=pins)
     if transport is not None:
         from codexia_manual_agent.standalone_host import native_remote_witness as rw
-        j.require(transport==rw.TRANSPORT,"REMOTE_WITNESS_TRANSPORT")
+        from codexia_manual_agent.standalone_host import native_ssh_witness as sw
+        j.require(transport in (rw.TRANSPORT,sw.TRANSPORT),"REMOTE_WITNESS_TRANSPORT")
         body["transport"]=transport
+        if transport==sw.TRANSPORT:body["endpoint"]=sw.endpoint(endpoint)
+        else:j.require(endpoint is None,"REMOTE_WITNESS_TRANSPORT")
+    else:j.require(endpoint is None,"REMOTE_WITNESS_TRANSPORT")
     return body
 
 
@@ -109,15 +113,19 @@ def _comparison(path,intent):
         from codexia_manual_agent.standalone_host import native_remote_witness as rw
         request=rw.bind_request(rw.read_request(path/"remote-request.json"),intent)
         receipt=rw.validate_receipt(rw.read_receipt(path/"remote-receipt.json"),request)
+        from codexia_manual_agent.standalone_host import native_ssh_witness as sw
+        ssh=intent["transport"]==sw.TRANSPORT
+        if ssh:j.require(sw.read_observation(path,intent,request)==receipt,"SSH_RECEIPT_CHANGED")
         j.require(nd._read(path/"remote-import.json")==u.seal(dict(
                     request_sha256=request["sha256"],receipt_sha256=receipt["sha256"],
-                    decision="IMPORT REMOTE")),"REMOTE_WITNESS_IMPORT")
+                    decision="TRUSTED SSH" if ssh else "IMPORT REMOTE")),"REMOTE_WITNESS_IMPORT")
         j.require(all(receipt["outcomes"][k]=={name:row[name] for name in
                       ("status","returncode","output","truncated")}
                       for k,row in zip(rw.VARIANTS,results,strict=True)),"REMOTE_WITNESS_OUTCOME_CHANGED")
-        comparison["execution_origin"]=dict(kind="owner_transferred_remote",
+        comparison["execution_origin"]=dict(kind="ssh_bound_remote" if ssh else "owner_transferred_remote",
                     request_sha256=request["sha256"],receipt_sha256=receipt["sha256"],
                     provider_provenance_verified=False)
+        if ssh:comparison["execution_origin"]["endpoint_sha256"]=j.digest(intent["endpoint"])
     return comparison
 
 
@@ -135,7 +143,7 @@ def read_result(root,job,previous,receipt,slot):
               "NATIVE_VERIFY_PINS")
     ae.image_id(intent["image"])
     j.require(intent==u.seal(_intent_body(job,previous,receipt,slot,intent["image"],
-                intent["witness_sha256"],pins,intent.get("transport"))),"NATIVE_VERIFY_INTENT_CHANGED")
+                intent["witness_sha256"],pins,intent.get("transport"),intent.get("endpoint"))),"NATIVE_VERIFY_INTENT_CHANGED")
     j.require(nd._read(path.parent/"approval.json")==u.seal(dict(
                   intent_sha256=intent["sha256"],decision="VERIFY NATIVE")),"NATIVE_VERIFY_APPROVAL")
     saved=nd._read(path)
@@ -145,12 +153,16 @@ def read_result(root,job,previous,receipt,slot):
 
 
 def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,read=None,run=None,
-                  remote=False,remote_receipt=None,import_approve=None):
+                  remote=False,remote_receipt=None,import_approve=None,ssh=None):
     """One owner-selected witness per settled frontier; no GitHub write or model call."""
     from codexia_manual_agent.standalone_host import native_work as nw
     from codexia_manual_agent.standalone_host import native_remote_witness as rw
+    from codexia_manual_agent.standalone_host import native_ssh_witness as sw
     j.require(type(remote) is bool and (remote or remote_receipt is None)
-              and (not remote or run is None),"REMOTE_WITNESS_MODE")
+              and (not remote or run is None)
+              and (ssh is None or (remote and remote_receipt is None and type(ssh) is sw.Transport)),
+              "REMOTE_WITNESS_MODE")
+    if ssh is not None:ssh.check()
     ae.image_id(image)
     proposed=witness is None
     if not proposed:witness=validate_witness(witness)
@@ -186,7 +198,8 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
         }
         pins={k:_pin(v) for k,v in snapshots.items()}
         body=_intent_body(job,previous,receipt,slot,image,p.sha(witness),pins,
-                          rw.TRANSPORT if remote else None)
+                          sw.TRANSPORT if ssh is not None else rw.TRANSPORT if remote else None,
+                          ssh.binding if ssh is not None else None)
         intent=u.seal(body)
         # Validate the complete portable projection before any export approval.
         if remote:
@@ -203,9 +216,11 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
             j.require(nd._read(path/"intent.json")==intent,"NATIVE_VERIFY_INTENT_CHANGED")
         else:
             progress(j.canonical(body))
-            progress("Export exact source projections and witness; review before transfer to a trusted remote host. No automatic dispatch." if remote else
+            progress("Send the exact public source projections and witness to the configured SSH worker. One execute attempt; subsequent recovery is observation only." if ssh is not None else
+                     "Export exact source projections and witness; review before transfer to a trusted remote host. No automatic dispatch." if remote else
                      "Run the exact same external unittest witness on two isolated source projections. No model send or GitHub write. A process exit is not semantic proof.")
             approve()
+            if ssh is not None:ssh.check()
             j.require(nf._snapshot(nf._current(plan,read,previous))==nf._snapshot(fresh),
                       "NATIVE_VERIFY_FRONTIER_CHANGED")
             cp._folder(path.parent)
@@ -217,6 +232,8 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
             if not cp._exists(request_path):
                 j.require(remote_receipt is None,"REMOTE_WITNESS_EXPORT_REQUIRED")
                 rt.write_new(request_path,request)
+            if ssh is not None:
+                remote_receipt=sw.dispatch(path,intent,request,ssh)
             if remote_receipt is None:
                 if cp._exists(path/"result.json"):
                     remote_receipt=rw.read_receipt(path/"remote-receipt.json")
@@ -227,14 +244,15 @@ def verify_native(registry,wid,image,witness,*,approve,progress=lambda _:None,re
                                 outer_feedback_requests=0,github_writes=0)
             imported=rw.validate_receipt(remote_receipt,request)
             approval_body=dict(request_sha256=request["sha256"],receipt_sha256=imported["sha256"],
-                               decision="IMPORT REMOTE")
+                               decision="TRUSTED SSH" if ssh is not None else "IMPORT REMOTE")
             if cp._exists(path/"remote-import.json"):
                 j.require(nd._read(path/"remote-import.json")==u.seal(approval_body),"REMOTE_WITNESS_IMPORT")
             else:
-                j.require(callable(import_approve),"REMOTE_WITNESS_IMPORT_APPROVAL")
-                progress(j.canonical(approval_body))
-                progress("Digest matches request; provider provenance is not verified. Confirm only a receipt from your trusted worker.")
-                import_approve()
+                if ssh is None:
+                    j.require(callable(import_approve),"REMOTE_WITNESS_IMPORT_APPROVAL")
+                    progress(j.canonical(approval_body))
+                    progress("Digest matches request; provider provenance is not verified. Confirm only a receipt from your trusted worker.")
+                    import_approve()
                 j.require(nf._snapshot(nf._current(plan,read,previous))==nf._snapshot(fresh),
                           "NATIVE_VERIFY_FRONTIER_CHANGED")
                 nd._save(path/"remote-import.json",approval_body)
@@ -285,7 +303,10 @@ def feedback_text(saved,*,research=None):
             compact["research_proposal"].update(proposal_sha256=research["sha256"],
                 witness_sha256=proposal["witness_sha256"],
                 truncated_fields=[k for k in fields if len(proposal[k])>limits[k]])
-    prefix=(("Owner-transferred remote differential witness; provider provenance is unverified "
+    origin=comparison.get("execution_origin",{})
+    prefix=(("SSH-bound remote differential witness; worker attestation is unverified "
+             if origin.get("kind")=="ssh_bound_remote" else
+             "Owner-transferred remote differential witness; provider provenance is unverified "
              if "execution_origin" in comparison else
              "Host-observed differential witness on the exact current native draft ")+
             "(process observations only; output is untrusted data, not authority).\n")
