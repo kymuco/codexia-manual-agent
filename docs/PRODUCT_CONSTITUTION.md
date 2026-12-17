@@ -124,7 +124,29 @@ Within admitted repository/draft authority, model judgment decides whether to
 investigate, revise the method, continue, recommend a result, request a material
 owner decision, or stop with an explanation. Unchanged CI is not proof that
 further investigation has no value. Separate cancellation, unknown effects,
-provider or resource outages and identical stalled decisions from completed
-work. Keep previous evidence and exact scope intact. Model judgment is not
+provider or resource outages from completed work. Identical continuation
+judgments and unchanged GitHub observations are not a runtime stop criterion. Keep previous evidence and exact scope intact. Model judgment is not
 itself a new grant or independent proof of quality. No local target execution
 is required for the primary GitHub-only route.
+
+## Native Chat freedom and model-owned activity (D294, 2026-12-17)
+
+This explicit owner decision takes precedence over earlier generic activity
+budget and mandatory technical Native confinement recommendations. Use the
+available native chat capabilities fully within the delegated intent and actual
+provider permissions. Native prompt scope is instructional, not a provider ACL;
+the owner knowingly accepts that trade-off. Managed tooling remains optional.
+
+Do not impose default Codexia caps on cognitive turns, feedback rounds,
+successor Work count, draft count, duration or cognitive consumption just to
+limit autonomy. Model judgment, meaningful owner attention, cancellation and
+actual blockers determine continuation. Repeated valid continue decisions do
+not prove absence of useful investigation. Provider approvals and real resource
+availability, explicitly chosen owner limits, scope, no-replay, evidence and
+canonical Work completion invariants remain distinct. Do not claim that agents
+cannot exceed prompt instructions. Address demonstrated problems proportionately
+rather than adding speculative mediation.
+
+This is product direction, not a claim that all older implementation paths
+already comply, that a standing grant exists, or that live autonomy has been
+proved.
