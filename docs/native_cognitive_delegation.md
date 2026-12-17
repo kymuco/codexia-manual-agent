@@ -514,3 +514,26 @@ Existing receipt validation, unknown-outcome handling and provider permissions
 remain unchanged. This is not unlimited transport lifetime or proof of
 recovery from every disconnection: CWA's own transport bounds remain, and
 an unresolved outcome remains unknown. No new provider or execution path.
+
+## Repository-first project responsibility
+
+A fresh registered repository can start without a predecessor Work ID:
+
+```sh
+codexia runtime own-project --registry REG --repository owner/repo --auth-file AUTH --github-login LOGIN --direction "Improve the project in this direction"
+```
+
+One foreground consent admits a first model-chosen reviewable draft and
+subsequent distinct Work through the existing GitHub-only product loop.
+The first objective has an immutable root origin bound to its intent,
+account and base, not a synthetic predecessor. Subsequent Work retains the
+existing successor relationship. Re-enter the same repository command to
+resolve the current native activity; an unfinished exact activity is resumed
+or observed rather than replaced. Existing `--work` entry remains supported.
+Account/auth reference and existing delivery direction must match; ordinary
+active Work cannot be reinterpreted retroactively as a draft-delivery Work.
+A new invocation still requires consent for new effects. A root that finds
+no worthwhile change must report that rather than manufacture a PR, but
+the existing Native initial observation path still cannot canonically settle
+a no-draft outcome. No standing authority, background process, merge,
+new scheduler, or independent product acceptance is introduced.

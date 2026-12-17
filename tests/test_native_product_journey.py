@@ -788,7 +788,8 @@ def test_responsibility_new_invocation_requires_consent_before_unsent_effect(env
     assert len(selector.sends)==(0 if stage=="selection" else 1) and not worker.sends and not api.writes
 
 
-def test_project_direction_starts_first_work_without_predecessor_and_continues(env,monkeypatch):
+@pytest.mark.parametrize("interruption",[None,"root","successor","unknown-root"])
+def test_project_direction_starts_first_work_without_predecessor_and_continues(env,monkeypatch,interruption):
     import copy,json,re
     from test_native_feedback import Chat
     from test_project_discovery import DiscoveryRead
@@ -838,13 +839,44 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
         selector_canonical=selector.canonical,client_for=lambda *a,**k:first if not selector.sends else second,
         canonical=first.canonical)
     assert not r.ids(registry)
-    out=ps.own_project(registry,None,direction,approve=lambda:approvals.append(True),**kwargs)
+    def run(**overrides):
+        return ps.own_project(registry,None,direction,**dict(dict(kwargs,approve=lambda:approvals.append(True)),**overrides))
+    if interruption=="unknown-root":
+        first.mode="lost"
+        with pytest.raises(j.Blocked,match="NATIVE_OUTCOME_UNKNOWN"):
+            run()
+        first.mode="normal"
+        unknown=run(approve=lambda:pytest.fail("unknown outcome must not be replayed"))
+        assert unknown["state"]=="native_outcome_unknown"
+        assert len(first.sends)==len(approvals)==1 and not second.sends and not selector.sends
+        assert not r.ids(registry) and not api.writes
+        return
+    if interruption is not None:
+        from codexia_manual_agent.standalone_host import chat_provisioning as cp
+        original=cp._fresh_turn
+        def interrupt(path,intent,settings,prompt,*args,**kw):
+            if prompt.startswith("Deliver a reviewable isolated draft") and (
+                    (interruption=="root" and not selector.sends) or
+                    (interruption=="successor" and len(selector.sends)==1)):
+                raise RuntimeError("before dispatch")
+            return original(path,intent,settings,prompt,*args,**kw)
+        with monkeypatch.context() as m:
+            m.setattr(cp,"_fresh_turn",interrupt)
+            with pytest.raises(RuntimeError,match="before dispatch"):
+                run()
+        sends=(len(first.sends),len(second.sends),len(selector.sends))
+        def decline():
+            raise j.Blocked("DECLINED_NEW_INVOCATION")
+        with pytest.raises(j.Blocked,match="DECLINED_NEW_INVOCATION"):
+            run(approve=decline)
+        assert sends==(len(first.sends),len(second.sends),len(selector.sends))
+    out=run()
     assert out["state"]=="project_quiescent" and not out["project_completed"]
-    assert [x["publication"]["pr"] for x in out["delivered"]]==[7,8]
-    root,child=[r.status(registry,x["work_id"]) for x in out["delivered"]]
+    assert [x["publication"]["pr"] for x in out["delivered"]]==([8] if interruption=="successor" else [7,8])
+    root,child=sorted((r.status(registry,wid) for wid in r.ids(registry)),key=lambda v:v["publication"]["pr"])
     assert "predecessor_work_id" not in root
     assert child["predecessor_work_id"]==root["work_id"]
-    assert len(r.ids(registry))==2 and len(approvals)==1 and not api.writes
+    assert len(r.ids(registry))==2 and len(approvals)==(1 if interruption is None else 2) and not api.writes
     assert direction in first.sends[0][1]
     assert len(first.sends)==len(second.sends)==len(selector.sends)==2
     for work in (root,child):
@@ -852,6 +884,10 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
         assert not work["product_goal_verified"]
     again=ps.own_project(registry,None,direction,approve=lambda:pytest.fail("new approval"),**kwargs)
     assert again["state"]=="project_quiescent" and again["delivered"]==[]
+    with pytest.raises(j.Blocked,match="PROJECT_ENTRY_IDENTITY_CHANGED"):
+        run(login="another-account",approve=lambda:pytest.fail("scope changed"))
+    with pytest.raises(j.Blocked,match="PROJECT_ENTRY_DIRECTION_OR_POLICY_CHANGED"):
+        ps.own_project(registry,None,"Different direction.",approve=lambda:pytest.fail("direction changed"),**kwargs)
     assert len(first.sends)==len(second.sends)==len(selector.sends)==2
 
 
