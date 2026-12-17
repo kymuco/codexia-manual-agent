@@ -273,6 +273,8 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
         response = client.send(prompt,model="gpt-6" if native else "gpt-6-instant",temporary=False,conversation=conversation,
                                on_dispatch_identity=on_dispatch,on_event=on_event,
                                verify_final_text=native,**({"reasoning_effort":"high"} if native else {}),
+                               **({"reconcile_stalled_stream":True}
+                                  if native and parent is not None and media is None else {}),
                                **({"media":media} if media is not None else {}))
         j.require(prepared,"BOOTSTRAP_PREPARE_MISSING")
         dispatch = _read_dispatch(path,intent)
