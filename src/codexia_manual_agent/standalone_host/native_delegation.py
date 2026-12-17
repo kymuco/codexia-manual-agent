@@ -169,7 +169,8 @@ def observe(plan,read):
 
 
 def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress,
-             read=None,client_for=None,canonical=None,successor_origin=None):
+             read=None,client_for=None,canonical=None,successor_origin=None,project_direction=None):
+    j.require(project_direction is None or successor_origin is None,"PROJECT_ROOT_OR_SUCCESSOR")
     repository=d._repo(repository)
     p.text(goal,1600)
     j.require(type(login) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,80}",login),"NATIVE_GITHUB_LOGIN")
@@ -199,6 +200,8 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
             if cp._exists(origin_path):
                 origin=_read(origin_path)
                 j.require(successor_origin is None or u.seal(successor_origin)==origin,"SUCCESSOR_ORIGIN_CHANGED")
+                j.require(project_direction is None or (origin.get("schema")==successor.ROOT_SCHEMA
+                          and origin.get("delivery_direction")==project_direction),"PROJECT_ROOT_ORIGIN_CHANGED")
                 successor.validate_origin(registry,job,project,origin,read=read,
                     check_live=not cp._exists(root/"native-turn"/"claimed.json"))
             elif successor_origin is not None:
@@ -213,6 +216,12 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
             j.require(plan["job_sha256"]==job["sha256"] and plan["branch"]==_branch(job)
                       and plan["repository"]==repository and plan["execution"]["actor"]==login,
                       "NATIVE_PLAN_CHANGED")
+            if origin is None and project_direction is not None:
+                j.require(not cp._exists(root/"native-turn"/"intent.json") and not cp._exists(root/"approval.json"),
+                          "PROJECT_ROOT_ORIGIN_LATE")
+                body=successor.root_origin(job,plan,project_direction)
+                origin=successor.validate_origin(registry,job,project,u.seal(body),read=read,check_live=True)
+                _save(origin_path,body)
             if origin is not None:
                 j.require(plan["base_commit"]==origin["base_commit"] and plan["base_tree"]==origin["base_tree"]
                           and plan["repository_id"]==origin["repository_id"] and login==origin["actor"],

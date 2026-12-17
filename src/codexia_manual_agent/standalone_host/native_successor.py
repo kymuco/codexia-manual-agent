@@ -13,6 +13,27 @@ SCHEMA="codexia.native-successor.v1"
 ORIGIN="successor-origin.json"
 FOLDER="successor-v1"
 DELIVERY_POLICY="reviewable-draft-v1"
+ROOT_SCHEMA="codexia.native-project-root.v1"
+
+
+def root_goal(direction):
+    nd.p.text(direction,500)
+    goal=("Deliver a reviewable isolated draft for one useful improvement you independently select "
+          "from the current project. Investigate the repository, choose the method and tests, "
+          "and use existing CI. If no worthwhile improvement is justified, explain why rather "
+          "than manufacture a change. Delivery is not product acceptance or independent behavioral proof.\n"
+          "Project direction: "+direction)
+    nd.p.text(goal,1600)
+    return goal
+
+
+def root_origin(job,plan,direction):
+    j.require(job["identity"]["goal"]==root_goal(direction)
+              and plan["job_sha256"]==job["sha256"],"PROJECT_ROOT_OBJECTIVE_CHANGED")
+    return dict(schema=ROOT_SCHEMA,delivery_policy=DELIVERY_POLICY,delivery_direction=direction,
+                repository_id=plan["repository_id"],base_commit=plan["base_commit"],
+                base_tree=plan["base_tree"],actor=plan["execution"]["actor"],
+                child_identity_sha256=j.digest(job["identity"]))
 
 
 def _prompt(context):
@@ -198,7 +219,16 @@ def _origin(source,view,selection,identity):
 
 
 def validate_origin(registry,job,project,origin,*,read=None,check_live=False):
-    """Caller holds project lock; exact successor or its current predecessor."""
+    """Caller holds project lock; exact root or successor and its predecessor."""
+    if origin.get("schema")==ROOT_SCHEMA:
+        plan=nd._read(pc._job_root(job["identity"])/"plan.json")
+        j.require(origin==u.seal(root_origin(job,plan,origin["delivery_direction"])),
+                  "PROJECT_ROOT_ORIGIN_CHANGED")
+        if cp._exists(project/"project.json"):
+            _,history,_,_=pc._history(project,job)
+            j.require(not history or (len(history)==1 and history[0][0]["job_sha256"]==job["sha256"]),
+                      "PROJECT_ROOT_NOT_CURRENT")
+        return origin
     _,history,_,_=pc._history(project,job)
     claims=[x[0] for x in history]
     prior=[c for c in claims if c["job_sha256"]==origin["predecessor_job_sha256"]]

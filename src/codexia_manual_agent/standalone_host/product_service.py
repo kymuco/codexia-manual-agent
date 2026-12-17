@@ -52,7 +52,7 @@ class ProductService:
 
 def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,progress,
                     follow_through_image=None,follow_through_ci=False,follow_through_rounds=2,read=None,client_for=None,canonical=None,
-                    research_client_for=None,research_canonical=None,run=None,sleep=None,successor_origin=None):
+                    research_client_for=None,research_canonical=None,run=None,sleep=None,successor_origin=None,project_direction=None):
     """One foreground product journey using existing durable native operations.
 
     Optional follow-through has an explicit one-invocation budget: one initial
@@ -99,6 +99,7 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
     options=dict(attempt=attempt,login=login,approve=consent,progress=progress,
                  read=read,client_for=client_for,canonical=canonical)
     if successor_origin is not None:options["successor_origin"]=successor_origin
+    if project_direction is not None:options["project_direction"]=project_direction
     initial=nd.delegate(registry,repository,goal,auth_file,**options)
     # Pending CI is not a cognitive decision to stop. Observe the existing
     # dispatch until settled, blocked or cancelled in the semantic route.
@@ -223,8 +224,37 @@ def continue_project(registry,wid,direction,**kwargs):
     return select_and_continue(registry,wid,direction,**kwargs)
 
 
+def _project_entry(registry,repository,direction,auth_file,login,options):
+    """Resolve existing project Work or admit a first draft-delivery objective."""
+    from codexia_manual_agent.standalone_host import native_delegation as nd, native_successor as ns, native_work as nw, project_discovery as d
+    j.require(auth_file is not None and login is not None,"PROJECT_ENTRY_IDENTITY_REQUIRED")
+    repository=d._repo(repository)
+    auth_file=u.settings(auth_file)["auth_file"]
+    current=nw.link_project(registry,repository)
+    if current["state"]=="no_native_activity":
+        return delegate_native(registry,repository,ns.root_goal(direction),auth_file,
+                               attempt="project-root",login=login,project_direction=direction,
+                               follow_through_ci=True,**options),True
+    root=r.safe_path(current["activity"])
+    job=nd._read(root/"job.json")
+    plan=nd._read(root/"plan.json")
+    ident=job["identity"]
+    j.require(ident["repository"]==repository and ident["auth_file"]==auth_file
+              and plan["execution"]["actor"]==login,"PROJECT_ENTRY_IDENTITY_CHANGED")
+    origin=nd._read(root/ns.ORIGIN) if (root/ns.ORIGIN).exists() else None
+    j.require((origin is not None and origin.get("delivery_policy")==ns.DELIVERY_POLICY
+               and origin.get("delivery_direction")==direction) or
+              (origin is None and current.get("goal_completed") is True),
+              "PROJECT_ENTRY_DIRECTION_OR_POLICY_CHANGED")
+    if current["state"]=="initial_delegation_pending":
+        return delegate_native(registry,repository,ident["goal"],auth_file,
+                               attempt=ident["attempt"],login=login,follow_through_ci=True,**options),True
+    return current,False
+
+
 def own_project(registry,wid,direction,*,approve,progress,read=None,selector_client_for=None,
-                selector_canonical=None,client_for=None,canonical=None,sleep=None):
+                selector_canonical=None,client_for=None,canonical=None,sleep=None,
+                repository=None,auth_file=None,login=None):
     """Foreground project responsibility: one consent, no fixed Work count.
 
     Every new objective is explicitly a reviewable draft delivery. Product
@@ -232,8 +262,7 @@ def own_project(registry,wid,direction,*,approve,progress,read=None,selector_cli
     standing authority, no automatic restart, no unknown effect replay.
     """
     from codexia_manual_agent.standalone_host import native_successor as ns,native_completion as nc,native_work as nw
-    view=r.status(registry,wid)
-    j.require(view["kind"]==nw.KIND,"PROJECT_RESPONSIBILITY_NATIVE_ONLY")
+    j.require((wid is None)==(repository is not None),"PROJECT_ENTRY_TARGET")
     admitted=False
     delivered=[]
     def consent():
@@ -249,12 +278,23 @@ def own_project(registry,wid,direction,*,approve,progress,read=None,selector_cli
         admitted=True
     options=dict(approve=consent,progress=progress,read=read,client_for=client_for,
                  canonical=canonical,sleep=sleep)
+    first_ready=False
+    if repository is not None:
+        entry,driven=_project_entry(registry,repository,direction,auth_file,login,options)
+        if driven and entry["state"] not in ("model_recommends_review","completed","native_acceptance_pending"):
+            return dict(entry,delivered=delivered,project_completed=False)
+        wid=entry["work_id"]
+        first_ready=driven and entry["state"]=="model_recommends_review"
+    else:
+        j.require(auth_file is None and login is None,"PROJECT_ENTRY_IDENTITY_ONLY")
+    view=r.status(registry,wid)
+    j.require(view["kind"]==nw.KIND,"PROJECT_RESPONSIBILITY_NATIVE_ONLY")
     if not view["goal_completed"]:
         source=nw._source(registry,view["activity"])
         origin=source["origin"]
         j.require(origin is not None and origin.get("delivery_policy")==ns.DELIVERY_POLICY
                   and origin.get("delivery_direction")==direction,"PROJECT_RESPONSIBILITY_DELIVERY_REQUIRED")
-        if view["observed_phase"]!="native_acceptance_pending":
+        if not first_ready and view["observed_phase"]!="native_acceptance_pending":
             out=resume_native(registry,wid,**options)
             if out["state"]!="model_recommends_review":
                 return dict(out,delivered=delivered,project_completed=False)

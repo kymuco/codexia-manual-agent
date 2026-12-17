@@ -12,7 +12,7 @@ from codexia_manual_agent.standalone_host import (
     native_delegation as nd, native_feedback as nf, project_cognition as pc,
     project_discovery as d, semantic_discovery as sd, chat_provisioning as cp,
     product_registry as r, registry_storage as rs, local_storage as rt,
-    program_authority as j,
+    program_authority as j, cwa_transport as u,
 )
 
 SCHEMA="codexia.native-work-observation.v1"
@@ -72,9 +72,16 @@ def _source(registry,activity):
     if cp._exists(root/"successor-origin.json"):
         origin=nd._read(root/"successor-origin.json")
         index=next(i for i,pair in enumerate(history) if pair[0]==claim)
-        j.require(index>0 and history[index-1][0]["job_sha256"]==origin["predecessor_job_sha256"]
-                  and origin["child_identity_sha256"]==j.digest(ident), "NATIVE_SUCCESSOR_HISTORY")
-        refs.append(_ref(root,job,root/"successor-origin.json","successor-origin"))
+        from codexia_manual_agent.standalone_host import native_successor as successor
+        if origin.get("schema")==successor.ROOT_SCHEMA:
+            j.require(index==0 and origin==u.seal(successor.root_origin(job,plan,origin["delivery_direction"])),
+                      "PROJECT_ROOT_HISTORY")
+            kind="project-root-origin"
+        else:
+            j.require(index>0 and history[index-1][0]["job_sha256"]==origin["predecessor_job_sha256"]
+                      and origin["child_identity_sha256"]==j.digest(ident), "NATIVE_SUCCESSOR_HISTORY")
+            kind="successor-origin"
+        refs.append(_ref(root,job,root/"successor-origin.json",kind))
     from codexia_manual_agent.standalone_host import native_review as nr, native_verification as nv, native_research as ns
     completed_rounds=0
     latest_judgment=None
@@ -221,7 +228,7 @@ def inspect(root,*,timeline=False):
              source_evidence_count=len(source["refs"]),roles=0,capabilities=0,
              pending_intents=[],pending_post_intents=[],role_handoffs_unresolved=[],
              capability_handoffs_unresolved=[])
-    if source["origin"] is not None:
+    if source["origin"] is not None and "predecessor_work_id" in source["origin"]:
         out.update({k:source["origin"][k] for k in ("predecessor_work_id","predecessor_completion_id","selection_sha256")})
     if source["acceptance"] is not None:
         from codexia_manual_agent.standalone_host import native_completion as nc
@@ -264,7 +271,7 @@ def link_project(registry,repository,*,expected_activity=None):
         if job["schema"]!=nd.SCHEMA:
             return empty
         if history[-1][1] is None:
-            return dict(empty,state="initial_delegation_pending")
+            return dict(empty,state="initial_delegation_pending",activity=str(activity))
         source=_source(registry,activity)
         wid=_work_id(job)
         root=cp._folder(pilots/("native-"+wid))
