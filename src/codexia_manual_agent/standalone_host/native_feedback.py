@@ -476,10 +476,6 @@ def advance_project(registry,repository,*,evidence="",evidence_head=None,approve
                         attention="model_requests_attention",blocked="model_reports_blocker",
                         unavailable="model_judgment_unavailable")
             end=states.get(latest["decision"])
-            if latest["decision"]=="continue" and any(
-                    row["judgment"]==latest and row["observation"]==judgments[-1]["observation"]
-                    for row in judgments[:-1]):
-                end="semantic_continuation_stalled"
             if end is not None:
                 return dict(state=end,repository=repository,goal=frontier["goal"],
                             activity=frontier["activity"],publication=snapshot["publication"],
