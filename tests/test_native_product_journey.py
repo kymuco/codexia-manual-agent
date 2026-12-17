@@ -258,9 +258,8 @@ def test_semantic_continuation_crosses_old_iteration_limits_even_without_new_ci(
 @pytest.mark.parametrize("mode,expected",[
     ("missing","model_judgment_unavailable"),
     ("wrong_head","model_judgment_unavailable"),
-    ("repeat","semantic_continuation_stalled"),
 ])
-def test_semantic_invalid_or_exact_repeat_is_truthful_operational_pause(env,monkeypatch,mode,expected):
+def test_semantic_invalid_judgment_is_truthful_operational_pause(env,monkeypatch,mode,expected):
     results=[]
     def start(*args,**kwargs):
         out=ps.delegate_native(*args,**kwargs,follow_through_ci=True)
@@ -273,8 +272,30 @@ def test_semantic_invalid_or_exact_repeat_is_truthful_operational_pause(env,monk
     _,chat,api,approvals,feedback,_=prepare(env,monkeypatch,start=start,judgment=judgment)
     out=results[0]
     assert out["state"]==expected and not out["goal_completed"]
-    assert len(chat.sends)==(3 if mode=="repeat" else 2) and len(approvals)==1 and not api.writes
+    assert len(chat.sends)==2 and len(approvals)==1 and not api.writes
     assert nw.observe_registered(env[0],out["work_id"],read=feedback.transport["read"])["state"]==expected
+
+
+def test_identical_continue_judgments_do_not_override_model_autonomy(env,monkeypatch):
+    results=[]
+    def start(*args,**kwargs):
+        out=ps.delegate_native(*args,**kwargs,follow_through_ci=True)
+        results.append(out)
+        return out["delegation"]
+    def judgment(number,head):
+        if number==4:
+            return dict(decision="review",head=head,reason="Investigation completed.",next=None)
+        if number>4:
+            pytest.fail("model review must stop further requests")
+        return dict(decision="continue",head=head,reason="Investigate unresolved property.",
+                    next="Read the same evidence.")
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch,start=start,judgment=judgment)
+    out=results[0]
+    assert out["state"]=="model_recommends_review"
+    assert out["work"]["feedback_rounds"]==4 and not out["goal_completed"]
+    assert len(chat.sends)==5 and len(approvals)==1 and not api.writes
+    assert len({cid for cid,_ in chat.sends})==1
+    assert nw.observe_registered(env[0],out["work_id"],read=feedback.transport["read"])["state"]=="model_recommends_review"
 
 
 def test_github_only_waits_past_previous_poll_cutoff_without_resending(env,monkeypatch):
