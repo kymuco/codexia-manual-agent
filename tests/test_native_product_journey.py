@@ -298,6 +298,26 @@ def test_identical_continue_judgments_do_not_override_model_autonomy(env,monkeyp
     assert nw.observe_registered(env[0],out["work_id"],read=feedback.transport["read"])["state"]=="model_recommends_review"
 
 
+def test_native_continuation_opts_into_existing_cwa_stalled_stream_reconciliation(env,monkeypatch):
+    from test_native_feedback import Chat
+    sends=[]
+    original=Chat.send
+    def send(self,prompt,**kw):
+        sends.append(dict(kw))
+        return original(self,prompt,**kw)
+    monkeypatch.setattr(Chat,"send",send)
+    _,chat,api,approvals,feedback,_=prepare(env,monkeypatch)
+    out=feedback(semantic=True)
+    assert sends[0]["conversation"] is None
+    assert not sends[0].get("reconcile_stalled_stream",False)
+    assert sends[1]["conversation"]==chat.parents[1]
+    assert sends[1]["verify_final_text"] is True
+    assert sends[1].get("reconcile_stalled_stream") is True
+    assert out["state"]=="feedback_observed" and out["same_conversation"]
+    assert feedback(semantic=True)==dict(out,historical=True)
+    assert len(sends)==len(approvals)==2 and not api.writes
+
+
 def test_github_only_waits_past_previous_poll_cutoff_without_resending(env,monkeypatch):
     api=env[3]
     api.mode="pending"
