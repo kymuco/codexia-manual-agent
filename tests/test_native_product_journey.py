@@ -786,3 +786,86 @@ def test_responsibility_new_invocation_requires_consent_before_unsent_effect(env
         ps.own_project(env[0],previous["work_id"],"Make the numerical helpers more dependable.",
                        approve=decline,**kwargs)
     assert len(selector.sends)==(0 if stage=="selection" else 1) and not worker.sends and not api.writes
+
+
+def test_project_direction_starts_first_work_without_predecessor_and_continues(env,monkeypatch):
+    import copy,json,re
+    from test_native_feedback import Chat
+    from test_project_discovery import DiscoveryRead
+    from codexia_manual_agent.standalone_host import cwa_transport as u
+    registry,_,req,api,_=env
+    monkeypatch.setattr(u,"check_settings",u.validate_settings)
+    get=DiscoveryRead(api)
+    direction="Make the numerical helpers more dependable."
+    approvals=[];drafts={}
+    def effect(chat,number,head,tree,path,blob):
+        branch=re.search(r"codexia/dw92b/[0-9a-f-]{36}",chat.sends[-1][1]).group()
+        api.next_tree=copy.deepcopy(api.base)
+        api.next_tree[path]=dict(path=path,sha=blob,mode="100644",type="blob")
+        api.new_head=head;api.new_tree=tree
+        api.commit_created=True;api.refs[branch]=head
+        api.pr=dict(number=number,state="open",draft=True,merged=False,
+            head=dict(ref=branch,sha=head,repo=dict(id=123)),
+            base=dict(ref="main",sha=api.git.commit,repo=dict(id=123)))
+        drafts[number]=copy.deepcopy(api.pr)
+    first=Chat(lambda:effect(first,7,"9"*40,"7"*40,"src/math.py","6"*40))
+    second=Chat(lambda:effect(second,8,"3"*40,"2"*40,"src/validation.py","4"*40))
+    for worker in (first,second):
+        worker.judgment=lambda _: "CODEXIA_JUDGMENT: "+j.canonical(dict(
+            decision="review",head=api.new_head,reason="Reviewable draft delivered.",next=None))
+    selector=Chat(lambda:None)
+    def choose(prompt):
+        data=json.loads(prompt.split("\nDATA:\n",1)[1])
+        binding=data.pop("binding")
+        assert data["direction"]==direction
+        if len(selector.sends)==1:
+            assert data["previous"]["publication"]["pr"]==7
+            return j.canonical(dict(binding=binding,decision="work",
+                reason="Another independent need.",goal="Add numerical input validation."))
+        assert data["previous"]["publication"]["pr"]==8
+        return j.canonical(dict(binding=binding,decision="stop",reason="No further useful draft.",goal=None))
+    selector.response_text=choose
+    def read(endpoint):
+        if "/compare/" in endpoint:
+            return dict(merge_base_commit=dict(sha=endpoint.split("/compare/")[1].split("...")[0]),status="ahead")
+        if "/pulls?" in endpoint:
+            return [copy.deepcopy(api.pr)] if api.pr else []
+        if re.search(r"/pulls/\d+$",endpoint):
+            return copy.deepcopy(drafts[int(endpoint.rsplit("/",1)[1])])
+        return get(endpoint)
+    kwargs=dict(repository=req["repository"],auth_file=req["transport"]["auth_file"],login="owner",
+        progress=lambda _:None,read=read,selector_client_for=lambda *a,**k:selector,
+        selector_canonical=selector.canonical,client_for=lambda *a,**k:first if not selector.sends else second,
+        canonical=first.canonical)
+    assert not r.ids(registry)
+    out=ps.own_project(registry,None,direction,approve=lambda:approvals.append(True),**kwargs)
+    assert out["state"]=="project_quiescent" and not out["project_completed"]
+    assert [x["publication"]["pr"] for x in out["delivered"]]==[7,8]
+    root,child=[r.status(registry,x["work_id"]) for x in out["delivered"]]
+    assert "predecessor_work_id" not in root
+    assert child["predecessor_work_id"]==root["work_id"]
+    assert len(r.ids(registry))==2 and len(approvals)==1 and not api.writes
+    assert direction in first.sends[0][1]
+    assert len(first.sends)==len(second.sends)==len(selector.sends)==2
+    for work in (root,child):
+        assert work["state"]=="completed" and work["acceptance_basis"]=="delegated_draft_delivery"
+        assert not work["product_goal_verified"]
+    again=ps.own_project(registry,None,direction,approve=lambda:pytest.fail("new approval"),**kwargs)
+    assert again["state"]=="project_quiescent" and again["delivered"]==[]
+    assert len(first.sends)==len(second.sends)==len(selector.sends)==2
+
+
+def test_own_project_cli_accepts_repository_without_work_id(monkeypatch):
+    import argparse
+    from types import SimpleNamespace
+    from codexia_manual_agent.standalone_host import product_cli as cli
+    parser=argparse.ArgumentParser()
+    cli.add_parser(parser.add_subparsers(dest="command"))
+    args=parser.parse_args(["runtime","own-project","--registry","registry",
+        "--repository","example/project","--auth-file","auth.json","--github-login","owner",
+        "--direction","Improve the project."])
+    got=[]
+    monkeypatch.setattr(ps,"own_project",lambda *a,**k:got.append((a,k)) or dict(state="test"))
+    assert cli.dispatch(args,SimpleNamespace())=={"state":"test"}
+    assert got[0][0][1:] == (None,"Improve the project.")
+    assert got[0][1]["repository"]=="example/project" and got[0][1]["login"]=="owner"
