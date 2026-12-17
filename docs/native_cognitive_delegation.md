@@ -406,9 +406,10 @@ owner admits foreground work on the exact same isolated draft until the
 model recommends review, decides further work is not useful, identifies
 a real blocker, requests material human judgment, or the operator cancels.
 There is no feedback-round count used as a stopping criterion in this route.
-The model may continue an investigation on unchanged CI/code. Identical
-continuation judgment on identical observations is reported as a stalled
-operation, not a successful Work. GitHub-only target execution is unchanged.
+The model may continue an investigation on unchanged CI/code. Under D294,
+identical valid continuation judgments on identical observations do not stop
+the activity; the model remains responsible for deciding whether further
+investigation is worthwhile. GitHub-only target execution is unchanged.
 
 A new feedback record opts into native-semantic-v1. Its natural report ends
 with exact-head-bound judgment metadata, parsed from the canonical receipt.
@@ -501,3 +502,15 @@ predecessors; unknown dispatches remain fenced. Cancel the foreground
 process to stop further scheduling; an already dispatched external turn
 may still have effects. Model judgment and CI remain insufficient for
 asserting product-level success.
+
+## Native text continuation stream recovery (2026-12-17)
+
+For a native ordinary text turn with an existing exact conversation and parent,
+Codexia opts into the pinned CWA 0.4.2 stalled-stream reconciliation capability.
+CWA may observe the canonical conversation through read-only requests and
+return the exact completed answer without replaying the generation request.
+New chats, media turns and non-native turns do not enable this option.
+Existing receipt validation, unknown-outcome handling and provider permissions
+remain unchanged. This is not unlimited transport lifetime or proof of
+recovery from every disconnection: CWA's own transport bounds remain, and
+an unresolved outcome remains unknown. No new provider or execution path.
