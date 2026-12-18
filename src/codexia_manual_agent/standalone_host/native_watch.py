@@ -3,6 +3,9 @@ from . import chat_provisioning as cp, cwa_transport as u, local_storage as rt
 from . import program_authority as j
 
 LIMIT = 2
+PROGRESS_HINT = ("\nIf investigation is incomplete with no writes or blockers, end with "
+                 "CODEXIA_PROGRESS: INCOMPLETE. For blockers end with CODEXIA_PROGRESS: BLOCKED. "
+                 "For no useful work end with CODEXIA_PROGRESS: STOP.")
 
 
 def guard_reads(client, progress):
@@ -64,15 +67,24 @@ def recover(turn, intent, settings, prompt, cid, factory, canonical, accept):
             raise j.Blocked("PROJECT_RECOVERY_NOT_VERIFIED") from None
 
 
-def unfinished(text):
+def unfinished(text, *, legacy=False):
+    lower = text.lower()
+    if any(word in lower for word in (
+        "access denied", "permission denied", "approval required", "need approval",
+        "requires approval", "awaiting approval", "blocked by", "branch created: yes",
+        "i created", "i committed", "i pushed", "i opened a pr", "please confirm",
+        "codexia_progress: blocked", "codexia_progress: stop"
+    )):
+        return False
     # Older deployed workers supplied a prose report instead of a progress tag.
     lines = text.strip().splitlines()
     if any(line.startswith("CODEXIA_PROGRESS:") for line in lines):
         return [line for line in lines if line.startswith("CODEXIA_PROGRESS:")] == [
             "CODEXIA_PROGRESS: INCOMPLETE"] and lines[-1]=="CODEXIA_PROGRESS: INCOMPLETE"
-    return ("Incomplete — no draft delivered" in text and
-            "I did not complete the source-level investigation" in text and
-            not any(word in text.lower() for word in ("access denied","approval required","blocked by")))
+    return (legacy and "incomplete — no draft delivered" in lower and
+            "i did not complete the source-level investigation" in lower and
+            "no repository mutations" in lower and
+            "there was no observed github access denial" in lower)
 
 
 def path(root, number):
@@ -108,14 +120,16 @@ def replay(root, count, receipt):
     return receipt
 
 
-def advance(root,job,plan,report,result,read,approve,progress,factory,canonical):
+def advance(root,job,plan,report,result,read,approve,progress,factory,canonical,*,legacy=False):
     from . import native_delegation as nd
     for number in range(1,LIMIT+1):
         turn = path(root,number)
         claimed = cp._exists(turn/"claimed.json")
         if not claimed:
+            if cp._exists(root/"draft-bound.json") or cp._exists(root/"ci-bound.json"):
+                return report,result,number
             if (result.get("reason")!="branch_not_observed" or not result["main_unchanged"]
-                    or not unfinished(report["text"])):
+                    or not unfinished(report["text"],legacy=legacy and number==1)):
                 return report,result,number
             progress("Verified unfinished investigation. Continuing the same chat "
                      f"({number}/{LIMIT}); original scope only.")

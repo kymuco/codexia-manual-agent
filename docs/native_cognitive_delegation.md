@@ -543,3 +543,26 @@ no worthwhile change must report that rather than manufacture a PR, but
 the existing Native initial observation path still cannot canonically settle
 a no-draft outcome. No standing authority, background process, merge,
 new scheduler, or independent product acceptance is introduced.
+
+### Recover a pending project chat
+
+For a pending first send with a durable dispatch but no receipt, add
+`--recover-chat UUID` to the same repository command. Supply the UUID of
+the original private conversation. Codexia checks the exact user message,
+prompt, final answer and current branch before saving the observation. It
+does not resend the initial request. A missing or changed turn needs attention.
+After that Work settles, omit the recovery option.
+
+During foreground project work, a 401 on conversation read triggers one
+in-memory session renewal per client and one retry of the read. An expired
+session may still require sign-in. No authentication file is rewritten by
+the renewal. The requested model may differ from the provider's actual route.
+
+An explicit final `CODEXIA_PROGRESS: INCOMPLETE` can trigger up to two
+same-chat continuations before a draft exists. A narrow compatibility check
+also recognizes the old incomplete source investigation report with explicit
+no-mutation and access statements. New sends require foreground consent,
+unchanged repository basis, no observed branch and no prior draft or CI
+binding. A blocked or inconclusive report, exhausted continuation budget,
+or uncertain write stops automatic scheduling. These checks do not enforce
+connector permissions. No-draft outcomes remain open for attention.

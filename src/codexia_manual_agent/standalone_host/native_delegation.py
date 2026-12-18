@@ -230,9 +230,8 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
             prompt=_prompt(job,plan)
             watched=origin is not None and origin.get("delivery_policy")==successor.DELIVERY_POLICY
             if watched:
-                extended=prompt+("\nIf investigation is incomplete with no writes or blockers, end with "
-                                 "CODEXIA_PROGRESS: INCOMPLETE. For blockers end with CODEXIA_PROGRESS: BLOCKED. "
-                                 "For no useful work end with CODEXIA_PROGRESS: STOP.")
+                from . import native_watch
+                extended=prompt+native_watch.PROGRESS_HINT
                 if not cp._exists(turn/"intent.json") or _read(turn/"intent.json")["prompt_sha256"]==j.sha(extended):
                     prompt=extended
             if recover_chat is not None:
@@ -292,7 +291,7 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
             if watched and report is not None:
                 from . import native_watch
                 report,result,count=native_watch.advance(root,job,plan,report,result,read,approve,
-                                                          progress,client_for,canonical)
+                                                          progress,client_for,canonical,legacy=prompt!=extended)
             # A known draft cannot silently be replaced while waiting for CI.
             bound=root/"draft-bound.json"
             if cp._exists(bound):
