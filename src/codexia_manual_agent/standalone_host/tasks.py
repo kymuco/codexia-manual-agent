@@ -41,22 +41,34 @@ def locate(key):
     return cp.r.safe_path(home() / key)
 
 
-def start(goal, auth=None):
+def start(goal, auth=None, *, after=None):
     goal = goal.strip()
     j.require(goal and len(goal.encode()) <= 24000, "TASK_EMPTY_OR_TOO_LONG")
     auth = auth or os.environ.get("CODEXIA_AUTH_FILE")
     if not auth:
         candidates = [Path.home()/".codexia"/"auth_data.json"]
         if os.name=="nt":
-            candidates.insert(0, Path(r"W:\dev\chatgpt-web-adapter\auth_data.json"))
+            candidates.append(Path(r"W:\dev\chatgpt-web-adapter\auth_data.json"))
         auth = next((path for path in candidates if path.is_file()), None)
     j.require(auth, "SET_CODEXIA_AUTH_FILE")
     settings = u.settings(Path(auth).expanduser().absolute())
     u.check_settings(settings)
+    parent = None
+    if after:
+        previous=locate(after)
+        with rt.owner(previous):
+            saved(previous)
+            old=u.read_sealed(previous/"task.json")
+            j.require(old["settings"]==settings,"TASK_AUTH_PATH_CHANGED")
+            row=u.read_sealed(previous/"result.json")
+            turn=previous/f"turn-{row['turns']}"
+            receipt=cp._read_turn_receipt(turn,u.read_sealed(turn/"intent.json"),accept)
+            j.require(receipt["sha256"]==row["receipt"],"TASK_PARENT_CHANGED")
+            parent=dict(task_id=after,anchor=receipt["anchor"],sha256=receipt["sha256"])
     root = home()/uuid4().hex[:16]
     root.mkdir(mode=0o700)
     rt.write_new(root/"task.json", u.seal(dict(schema=1,task_id=root.name,
-                                              goal=goal,settings=settings)))
+                                              goal=goal,settings=settings,parent=parent)))
     return root
 
 
@@ -81,7 +93,7 @@ def parse(text):
 
 def request(job,number,prior):
     prompt = RULES+"\n\nUser task:\n"+job["goal"]
-    if prior:
+    if prior and number>1:
         prompt += ("\n\nContinue your incomplete work in this same conversation. "
                    "Check the gaps and produce a complete, self-contained revision.")
     body = dict(schema="codexia.task-turn.v1",task=job["sha256"],number=number,
@@ -108,7 +120,7 @@ def drive(root,*,recover=None):
     with rt.owner(root):
         job=u.read_sealed(root/"task.json")
         j.require(job["task_id"]==root.name and job["schema"]==1,"TASK_CHANGED")
-        prior=None
+        prior=job.get("parent")
         for n in range(1,MAX_TURNS+1):
             path=cp._folder(root/f"turn-{n}")
             prompt,intent=request(job,n,prior)
@@ -121,6 +133,7 @@ def drive(root,*,recover=None):
             else:
                 claimed=cp._exists(path/"claimed.json")
                 unknown=claimed and not cp._exists(path/"observed.json")
+                j.require(not unknown or cp._exists(path/"dispatch.json"),"TASK_DISPATCH_NOT_RECORDED")
                 cid=prior["anchor"]["conversation_id"] if prior else recover
                 j.require(not unknown or cid,"TASK_UNKNOWN_USE_RECOVER_CHAT")
                 j.require(not recover or (unknown and recover==cid),"TASK_WRONG_RECOVERY")
@@ -136,11 +149,13 @@ def drive(root,*,recover=None):
                         receipt=cp._fresh_turn(path,intent,job["settings"],prompt,accept,
                                                 client_for=factory,canonical=canonical)
                 except Exception:
+                    if cp._exists(path/"claimed.json") and not cp._exists(path/"dispatch.json"):
+                        raise j.Blocked("TASK_DISPATCH_NOT_RECORDED") from None
                     if cp._exists(path/"claimed.json") and not cp._exists(path/"receipt.json"):
                         raise j.Blocked("TASK_REPLY_UNCONFIRMED_NO_RESEND") from None
                     raise
             status,text=parse(receipt["text"])
-            if status!="INCOMPLETE" or n==MAX_TURNS or (prior and prior["text"]==receipt["text"]):
+            if status!="INCOMPLETE" or n==MAX_TURNS or (n>1 and prior["text"]==receipt["text"]):
                 j.require(not recover,"TASK_NO_PENDING_DISPATCH")
                 write_result(root,text)
                 result=u.seal(dict(task=job["sha256"],status=status,turns=n,
@@ -188,6 +203,7 @@ def publish(root):
     with rt.owner(root):
         status,text=saved(root)
         j.require(status=="DONE","TASK_NOT_READY_FOR_PUBLICATION")
+        j.require(display(text)==text,"TASK_UNSAFE_PREVIEW")
         branch="codexia/tasks/"+root.name
         path="artifacts/"+root.name+".md"
         url=f"https://github.com/{WORKSPACE}/blob/{branch}/{path}"
@@ -227,7 +243,9 @@ def add_commands(sub):
     ask=sub.add_parser("ask",help="Create a local Markdown deliverable without a repository")
     ask.add_argument("goal",nargs="?")
     ask.add_argument("--auth-file")
-    ask.add_argument("--resume",metavar="ID")
+    previous=ask.add_mutually_exclusive_group()
+    previous.add_argument("--resume",metavar="ID",help="Recover an interrupted task")
+    previous.add_argument("--after",metavar="ID",help="Continue the latest answer with a new instruction")
     ask.add_argument("--recover-chat",metavar="UUID")
     sub.add_parser("tasks",help="List local tasks")
     for name,help_text in (("show","Read a local task result"),
@@ -263,13 +281,15 @@ def run(args):
                 if args.goal is None:
                     print("Codexia · задача отправляется в ChatGPT · результат сохраняется локально")
                     args.goal=input("Что сделать? ")
-                root=start(args.goal,args.auth_file)
+                root=start(args.goal,args.auth_file,after=args.after)
             print("ID",root.name,flush=True)
             state,body=drive(root,recover=args.recover_chat)
         print(display(body))
         print(state,"·",root/"result.md")
         if state=="DONE":
             print("Архивировать в GitHub: codexia publish",root.name)
+        else:
+            print("Уточнить: codexia ask --after",root.name)
         return 0 if state=="DONE" or args.command=="show" else 1
     except (KeyboardInterrupt,EOFError):
         print("\nОстановлено.",file=sys.stderr)
@@ -279,6 +299,9 @@ def run(args):
         print("codexia:",code,file=sys.stderr)
         if code=="SET_CODEXIA_AUTH_FILE":
             print("Укажи путь к auth_data.json через --auth-file или CODEXIA_AUTH_FILE.",file=sys.stderr)
+        if code=="TASK_DISPATCH_NOT_RECORDED":
+            print("Нет записи отправки. Проверь чат вручную перед созданием новой задачи.",file=sys.stderr)
+            return 1
         if root and args.command=="ask":
             print("Продолжить: codexia ask --resume",root.name,file=sys.stderr)
             if code=="TASK_UNKNOWN_USE_RECOVER_CHAT":
