@@ -270,9 +270,9 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
                 if parent is not None:_current_parent(client,canonical,parent)
                 prepared = True
         conversation=None if parent is None else {k:parent[k] for k in ("conversation_id","parent_message_id")}
-        response = client.send(prompt,model="gpt-6" if native else "gpt-6-instant",temporary=False,conversation=conversation,
+        response = client.send(prompt,model="gpt-6-2",temporary=False,conversation=conversation,
                                on_dispatch_identity=on_dispatch,on_event=on_event,
-                               verify_final_text=native,**({"reasoning_effort":"high"} if native else {}),
+                               verify_final_text=native,reasoning_effort=None,
                                **({"reconcile_stalled_stream":True}
                                   if native and parent is not None and media is None else {}),
                                **({"media":media} if media is not None else {}))

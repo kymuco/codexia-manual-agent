@@ -517,6 +517,12 @@ an unresolved outcome remains unknown. No new provider or execution path.
 
 ## Repository-first project responsibility
 
+New project chat requests use GPT 6.2 Sol Instant (`model="gpt-6-2"`,
+`reasoning_effort=None`) for selection, development, and feedback. This
+sets the requested route. A provider-side model assignment requires live
+verification. Existing receipts and unknown dispatches are never resent
+to switch models.
+
 A fresh registered repository can start without a predecessor Work ID:
 
 ```sh
