@@ -166,8 +166,12 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
         pending=root/"feedback-v1"/f"{slot+1:04d}"
         if (pending/"round.json").exists():
             record=nd._read(pending/"round.json")
+            turn=pending/"turn"
+            # A recorded response can be reconciled by _fresh_turn without
+            # resending. A claim alone cannot establish the remote outcome.
+            unknown=(turn/"claimed.json").exists() and not (turn/"observed.json").exists()
             if (not follow_through_ci or record.get("judgment_mode")!=nf.JUDGMENT_MODE
-                    or record["evidence"] or (pending/"turn"/"claimed.json").exists()):
+                    or record["evidence"] or unknown):
                 return result(observed["state"],observation=observed,**latest)
         elif observed["state"]=="feedback_recovery_required":
             return result(observed["state"],observation=observed,**latest)
