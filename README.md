@@ -6,6 +6,48 @@ The repository name reflects the project's origin as a manually governed coding 
 
 > **Status:** alpha (`0.5.0a0`). Gen2 is the current product-development baseline. The standalone daily-use product is not yet considered proven; product proof is tracked through DW0–DW6.
 
+## Start with a task
+
+With the web extra installed and your own CWA session configured, run
+`codexia` and type a goal in your language. Or pass it as one quoted argument.
+A task sends a persistent ChatGPT message. It requires neither a checkout nor
+GitHub Actions. Local files and the current directory are not attached.
+The prompt requests read-only research. Connector permissions are controlled
+by the provider. Do not submit credentials or confidential material.
+
+```powershell
+codexia ask "Compare three approaches to handling interrupted tasks and recommend one."
+codexia tasks
+codexia show TASK_ID
+codexia ask --after TASK_ID "Adapt the proposal to Windows."
+codexia ask --resume TASK_ID
+codexia publish TASK_ID
+```
+
+Set `CODEXIA_AUTH_FILE` or use `--auth-file` for a specific session. Otherwise
+Codexia checks `~/.codexia/auth_data.json`, then on Windows the existing
+`W:\dev\chatgpt-web-adapter\auth_data.json`. Use the same session for follow-ups.
+The local task directory is `CODEXIA_HOME/tasks` if configured, otherwise
+`%LOCALAPPDATA%\Codexia\tasks` on Windows or `~/Codexia/tasks` elsewhere.
+Keep it private. It contains the task, conversation identifiers, replies and
+a UTF-8 `result.md`. Make a copy to edit. The archive command verifies the original.
+
+Each task can request two additional turns for explicitly unfinished work.
+An unchanged reply stops the loop. DONE means the worker reports a ready
+document. It conveys no independent validation or Gen2 completion.
+BLOCKED, INCOMPLETE and REVIEW require attention. Use `--after` to clarify
+or refine the most recent answer in its original chat under a new task ID.
+Use `--resume` for interrupted work. If a first response was lost, add
+`--recover-chat UUID` from the original conversation URL. Without a recorded
+dispatch, inspect the chat manually. Never replay a possibly delivered message.
+
+Only `publish` invokes the GitHub CLI to export a DONE result. It checks the
+kymuco account, previews the exact Markdown and requires `PUBLISH`. It creates
+`artifacts/TASK_ID.md` on a new `codexia/tasks/TASK_ID` branch of
+`kymuco/github-workspace`. No automatic push to main, merge, or pull request.
+An interrupted publication may already have created its branch. Check it first.
+For repository edits and draft CI, continue to use `runtime delegate`.
+
 ## Core idea
 
 Codexia is built around a strict separation:
