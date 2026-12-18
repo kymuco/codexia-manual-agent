@@ -788,7 +788,7 @@ def test_responsibility_new_invocation_requires_consent_before_unsent_effect(env
     assert len(selector.sends)==(0 if stage=="selection" else 1) and not worker.sends and not api.writes
 
 
-@pytest.mark.parametrize("interruption",[None,"root","successor","unknown-root","feedback","feedback-intent","selector-intent","direction","feedback-observed"])
+@pytest.mark.parametrize("interruption",[None,"root","successor","unknown-root","feedback","feedback-intent","selector-intent","direction","feedback-observed","recover","stalled","blocked"])
 def test_project_direction_starts_first_work_without_predecessor_and_continues(env,monkeypatch,interruption):
     import copy,json,re
     from test_native_feedback import Chat
@@ -841,6 +841,47 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
     assert not r.ids(registry)
     def run(**overrides):
         return ps.own_project(registry,None,direction,**dict(dict(kwargs,approve=lambda:approvals.append(True)),**overrides))
+    if interruption in ("recover","stalled","blocked"):
+        normal=first.response_text
+        def partial(prompt):
+            if len(first.sends)==1:
+                return ("CODEXIA_PROGRESS: BLOCKED" if interruption=="blocked" else
+                        "Incomplete — no draft delivered. I did not complete the source-level investigation.")
+            if interruption=="stalled":
+                return "CODEXIA_PROGRESS: INCOMPLETE"
+            if len(first.sends)==2:
+                assert "Continue" in prompt and first.sends[0][0]==first.sends[1][0]
+                effect(first,7,"9"*40,"7"*40,"src/math.py","6"*40)
+                return "Draft delivered."
+            return normal(prompt)
+        first.response_text=partial
+        if interruption=="recover":
+            first.mode="lost"
+            with pytest.raises(j.Blocked,match="NATIVE_OUTCOME_UNKNOWN"):
+                run()
+            first.mode="normal"
+            cid=first.last
+            user=next(v["message"] for v in first.payloads[cid]["mapping"].values()
+                      if (v.get("message") or {}).get("author",{}).get("role")=="user")
+            with monkeypatch.context() as m:
+                m.setitem(user["content"],"parts",["changed"])
+                with pytest.raises(j.Blocked):
+                    run(recover_chat=cid)
+            assert len(first.sends)==1
+            with pytest.raises(j.Blocked,match="DECLINED"):
+                run(recover_chat=cid,approve=lambda: (_ for _ in ()).throw(j.Blocked("DECLINED")))
+            assert len(first.sends)==1
+            out=run(recover_chat=cid)
+            assert out["state"]=="project_quiescent" and len(out["delivered"])==2
+            assert len(first.sends)==3 and len(selector.sends)==2
+            assert len(set(cid for cid,_ in first.sends))==1
+        else:
+            assert run()["state"]=="attention_required"
+            count=3 if interruption=="stalled" else 1
+            assert len(first.sends)==count
+            assert run(approve=lambda:pytest.fail("no new effects"))["state"]=="attention_required"
+            assert len(first.sends)==count and not selector.sends
+        return
     if interruption=="unknown-root":
         first.mode="lost"
         with pytest.raises(j.Blocked,match="NATIVE_OUTCOME_UNKNOWN"):
@@ -933,3 +974,27 @@ def test_own_project_cli_accepts_repository_without_work_id(monkeypatch):
     assert cli.dispatch(args,SimpleNamespace())=={"state":"test"}
     assert got[0][0][1:] == (None,"Improve the project.")
     assert got[0][1]["repository"]=="example/project" and got[0][1]["login"]=="owner"
+
+
+@pytest.mark.parametrize("code,success,counts",[(401,True,(2,1)),(401,False,(2,1)),(403,False,(1,0))])
+def test_watch_refresh_only_retries_reads(code,success,counts):
+    from codexia_manual_agent.standalone_host import native_watch as watch
+    class Error(Exception):
+        status_code=code
+    class Client:
+        reads=refreshes=0
+        def _get_conversation_payload(self,cid):
+            self.reads+=1
+            if self.reads==1 or not success: raise Error()
+            return cid
+        def refresh_auth(self,*,persist):
+            assert persist is False
+            self.refreshes+=1
+    client=Client()
+    watch.guard_reads(client,lambda _:None)
+    if success:
+        assert client._get_conversation_payload("same")=="same"
+    else:
+        with pytest.raises((Error,j.Blocked)):
+            client._get_conversation_payload("same")
+    assert (client.reads,client.refreshes)==counts
