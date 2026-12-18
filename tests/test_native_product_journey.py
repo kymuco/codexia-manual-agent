@@ -788,7 +788,7 @@ def test_responsibility_new_invocation_requires_consent_before_unsent_effect(env
     assert len(selector.sends)==(0 if stage=="selection" else 1) and not worker.sends and not api.writes
 
 
-@pytest.mark.parametrize("interruption",[None,"root","successor","unknown-root"])
+@pytest.mark.parametrize("interruption",[None,"root","successor","unknown-root","feedback","feedback-intent","selector-intent","direction"])
 def test_project_direction_starts_first_work_without_predecessor_and_continues(env,monkeypatch,interruption):
     import copy,json,re
     from test_native_feedback import Chat
@@ -855,15 +855,33 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
         from codexia_manual_agent.standalone_host import chat_provisioning as cp
         original=cp._fresh_turn
         def interrupt(path,intent,settings,prompt,*args,**kw):
+            if interruption=="feedback" and "feedback-v1" in path.parts:
+                raise RuntimeError("before dispatch")
             if prompt.startswith("Deliver a reviewable isolated draft") and (
                     (interruption=="root" and not selector.sends) or
                     (interruption=="successor" and len(selector.sends)==1)):
                 raise RuntimeError("before dispatch")
             return original(path,intent,settings,prompt,*args,**kw)
+        from codexia_manual_agent.standalone_host import native_delegation as nd
+        save=nd._save
+        def interrupt_save(path,body):
+            if path.name=="approval.json" and (
+                    (interruption=="selector-intent" and "successor-v1" in path.parts) or
+                    (interruption=="feedback-intent" and "feedback-v1" in path.parts)):
+                raise RuntimeError("before dispatch")
+            if interruption=="direction" and "successor-v1" in path.parts and path.name=="intent.json":
+                raise RuntimeError("before dispatch")
+            return save(path,body)
         with monkeypatch.context() as m:
             m.setattr(cp,"_fresh_turn",interrupt)
+            m.setattr(nd,"_save",interrupt_save)
             with pytest.raises(RuntimeError,match="before dispatch"):
                 run()
+        if interruption=="direction":
+            with pytest.raises(j.Blocked,match="PROJECT_RESPONSIBILITY_DIRECTION_CHANGED"):
+                ps.own_project(registry,next(iter(r.ids(registry))),"Another direction.",
+                    approve=lambda:pytest.fail("direction changed"),
+                    **{k:v for k,v in kwargs.items() if k not in ("repository","login","auth_file")})
         sends=(len(first.sends),len(second.sends),len(selector.sends))
         def decline():
             raise j.Blocked("DECLINED_NEW_INVOCATION")
@@ -872,7 +890,7 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
         assert sends==(len(first.sends),len(second.sends),len(selector.sends))
     out=run()
     assert out["state"]=="project_quiescent" and not out["project_completed"]
-    assert [x["publication"]["pr"] for x in out["delivered"]]==([8] if interruption=="successor" else [7,8])
+    assert [x["publication"]["pr"] for x in out["delivered"]]==([8] if interruption in ("successor","selector-intent","direction") else [7,8])
     root,child=sorted((r.status(registry,wid) for wid in r.ids(registry)),key=lambda v:v["publication"]["pr"])
     assert "predecessor_work_id" not in root
     assert child["predecessor_work_id"]==root["work_id"]
