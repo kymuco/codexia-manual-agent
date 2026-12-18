@@ -788,7 +788,7 @@ def test_responsibility_new_invocation_requires_consent_before_unsent_effect(env
     assert len(selector.sends)==(0 if stage=="selection" else 1) and not worker.sends and not api.writes
 
 
-@pytest.mark.parametrize("interruption",[None,"root","successor","unknown-root","feedback","feedback-intent","selector-intent","direction"])
+@pytest.mark.parametrize("interruption",[None,"root","successor","unknown-root","feedback","feedback-intent","selector-intent","direction","feedback-observed"])
 def test_project_direction_starts_first_work_without_predecessor_and_continues(env,monkeypatch,interruption):
     import copy,json,re
     from test_native_feedback import Chat
@@ -864,6 +864,12 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
             return original(path,intent,settings,prompt,*args,**kw)
         from codexia_manual_agent.standalone_host import native_delegation as nd
         save=nd._save
+        receipt=cp._canonical_turn_receipt
+        def interrupt_receipt(client,canonical,prompt,accept,path,intent,observed):
+            if interruption=="feedback-observed" and "feedback-v1" in path.parts:
+                assert (path/"observed.json").exists() and not (path/"receipt.json").exists()
+                raise RuntimeError("before receipt")
+            return receipt(client,canonical,prompt,accept,path,intent,observed)
         def interrupt_save(path,body):
             if path.name=="approval.json" and (
                     (interruption=="selector-intent" and "successor-v1" in path.parts) or
@@ -875,7 +881,8 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
         with monkeypatch.context() as m:
             m.setattr(cp,"_fresh_turn",interrupt)
             m.setattr(nd,"_save",interrupt_save)
-            with pytest.raises(RuntimeError,match="before dispatch"):
+            m.setattr(cp,"_canonical_turn_receipt",interrupt_receipt)
+            with pytest.raises(RuntimeError,match="before receipt" if interruption=="feedback-observed" else "before dispatch"):
                 run()
         if interruption=="direction":
             with pytest.raises(j.Blocked,match="PROJECT_RESPONSIBILITY_DIRECTION_CHANGED"):
@@ -885,8 +892,11 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
         sends=(len(first.sends),len(second.sends),len(selector.sends))
         def decline():
             raise j.Blocked("DECLINED_NEW_INVOCATION")
-        with pytest.raises(j.Blocked,match="DECLINED_NEW_INVOCATION"):
-            run(approve=decline)
+        if interruption=="feedback-observed":
+            assert sends==(2,0,0)
+        else:
+            with pytest.raises(j.Blocked,match="DECLINED_NEW_INVOCATION"):
+                run(approve=decline)
         assert sends==(len(first.sends),len(second.sends),len(selector.sends))
     out=run()
     assert out["state"]=="project_quiescent" and not out["project_completed"]
