@@ -1111,3 +1111,36 @@ def test_task_archive_only_after_consent(tmp_path,monkeypatch):
     before=len(writes)
     task.publish(root)
     assert len(writes)==before
+
+
+def test_task_after_blocked_uses_same_parent_and_keeps_original(tmp_path,monkeypatch,capsys):
+    from codexia_manual_agent.cli import main
+    task,chat=_task_env(tmp_path,monkeypatch)
+    chat.response_text=lambda p:"Specify platform\nCODEXIA_TASK: BLOCKED"
+    root=task.start("Design the workflow")
+    task.drive(root)
+    chat.response_text=lambda p:"Windows plan\nCODEXIA_TASK: DONE"
+    assert main(["ask","--after",root.name,"Windows"])==0
+    assert len(chat.sends)==2 and chat.sends[0][0]==chat.sends[1][0]
+    assert "Windows" in chat.sends[1][1]
+    assert task.saved(root)==("BLOCKED","Specify platform\n")
+    assert len(list(task.home().iterdir()))==2
+
+
+def test_task_no_dispatch_cannot_claim_recovery(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    root=task.start("Investigate")
+    monkeypatch.setattr(chat,"send",lambda *a,**kw: (_ for _ in ()).throw(TimeoutError()))
+    for _ in range(2):
+        with pytest.raises(j.Blocked,match="TASK_DISPATCH_NOT_RECORDED"):
+            task.drive(root)
+
+
+def test_task_archive_rejects_unreviewable_controls(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    root=task.start("Investigate")
+    chat.response_text=lambda p:"Visible\u202ehidden\nCODEXIA_TASK: DONE"
+    task.drive(root)
+    monkeypatch.setattr(task,"api",lambda *a,**kw:pytest.fail("no external calls"))
+    with pytest.raises(j.Blocked,match="TASK_UNSAFE_PREVIEW"):
+        task.publish(root)
