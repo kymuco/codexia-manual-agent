@@ -845,8 +845,12 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
         normal=first.response_text
         def partial(prompt):
             if len(first.sends)==1:
-                return ("CODEXIA_PROGRESS: BLOCKED" if interruption=="blocked" else
-                        "Incomplete — no draft delivered. I did not complete the source-level investigation.")
+                if interruption=="recover":
+                    return ("Incomplete — no draft delivered. I did not complete the source-level investigation. "
+                            "No repository mutations, live retailer requests, local target-code execution, "
+                            "merges or existing PR modifications were performed. "
+                            "There was no observed GitHub access denial.")
+                return "CODEXIA_PROGRESS: BLOCKED" if interruption=="blocked" else "CODEXIA_PROGRESS: INCOMPLETE"
             if interruption=="stalled":
                 return "CODEXIA_PROGRESS: INCOMPLETE"
             if len(first.sends)==2:
@@ -856,11 +860,15 @@ def test_project_direction_starts_first_work_without_predecessor_and_continues(e
             return normal(prompt)
         first.response_text=partial
         if interruption=="recover":
+            from codexia_manual_agent.standalone_host import native_watch as watch
             first.mode="lost"
-            with pytest.raises(j.Blocked,match="NATIVE_OUTCOME_UNKNOWN"):
-                run()
+            with monkeypatch.context() as old:
+                old.setattr(watch,"PROGRESS_HINT","")
+                with pytest.raises(j.Blocked,match="NATIVE_OUTCOME_UNKNOWN"):
+                    run()
             first.mode="normal"
             cid=first.last
+            assert "CODEXIA_PROGRESS:" not in first.sends[0][1]
             user=next(v["message"] for v in first.payloads[cid]["mapping"].values()
                       if (v.get("message") or {}).get("author",{}).get("role")=="user")
             with monkeypatch.context() as m:
@@ -998,3 +1006,26 @@ def test_watch_refresh_only_retries_reads(code,success,counts):
         with pytest.raises((Error,j.Blocked)):
             client._get_conversation_payload("same")
     assert (client.reads,client.refreshes)==counts
+
+
+def test_project_watch_never_restarts_after_observed_publication(tmp_path):
+    from codexia_manual_agent.standalone_host import native_watch as watch
+    report=dict(text="CODEXIA_PROGRESS: INCOMPLETE")
+    obs=dict(reason="branch_not_observed",main_unchanged=True)
+    def denied(*args):
+        pytest.fail("historical publication must prevent a fresh send")
+    for name in ("draft-bound.json","ci-bound.json"):
+        marker=tmp_path/name
+        marker.touch()
+        assert watch.advance(tmp_path,{}, {},report,obs,denied,denied,denied,None,None)==(report,obs,1)
+        marker.unlink()
+
+
+def test_project_watch_stops_on_ambiguous_or_blocked_report():
+    from codexia_manual_agent.standalone_host import native_watch as watch
+    old=("Incomplete — no draft delivered. I did not complete the source-level investigation. "
+         "No repository mutations. There was no observed GitHub access denial.")
+    assert not watch.unfinished(old)
+    for reason in ("Permission denied","I need approval","Branch created: yes","CODEXIA_PROGRESS: STOP"):
+        assert not watch.unfinished(old+" "+reason,legacy=True)
+        assert not watch.unfinished(reason+"\nCODEXIA_PROGRESS: INCOMPLETE")
