@@ -71,6 +71,8 @@ def _outcome(claim,kind):
                   and row["result"]["state"] in ("draft_ci_passed","draft_ci_failed")
                   and row["result"]["goal_completed"] is False,"NATIVE_OUTCOME_CHANGED")
         receipt=_receipt(root,"native-turn",limit=64000)
+        from . import native_watch
+        receipt=native_watch.replay(root,row["result"].get("outer_chat_requests",1),receipt)
         j.require(receipt["sha256"]==row["result"]["chat_receipt_sha256"],"NATIVE_RECEIPT_CHANGED")
         return row,receipt
     if kind=="result":

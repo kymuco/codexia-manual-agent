@@ -1,0 +1,143 @@
+"""Foreground recovery and bounded same-chat follow-up before draft publication."""
+from . import chat_provisioning as cp, cwa_transport as u, local_storage as rt
+from . import program_authority as j
+
+LIMIT = 2
+
+
+def guard_reads(client, progress):
+    """At most one session renewal per client. Never replay send()."""
+    read = client._get_conversation_payload
+    refreshed = False
+
+    def guarded(cid):
+        nonlocal refreshed
+        try:
+            return read(cid)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) != 401 or refreshed:
+                raise
+        refreshed = True
+        progress("Chat read returned 401. Renewing this session in memory once.")
+        try:
+            client.refresh_auth(persist=False)
+            return read(cid)
+        except Exception:
+            raise j.Blocked("PROJECT_SESSION_RECHECK_FAILED") from None
+
+    client._get_conversation_payload = guarded
+    return client
+
+
+def recover(turn, intent, settings, prompt, cid, factory, canonical, accept):
+    """Read one exact dispatched user turn. Do not search recent chats."""
+    cp.identity(cid)
+    if canonical is None:
+        from chatgpt_web_adapter.response_integrity import canonical_turn_text as canonical
+    with rt.owner(turn):
+        j.require(u.read_sealed(turn/"intent.json")==intent and
+                  u.read_sealed(turn/"claimed.json")==u.seal(dict(intent_sha256=intent["sha256"])),
+                  "BOOTSTRAP_CLAIM_CHANGED")
+        dispatch = cp._read_dispatch(turn,intent)
+        j.require(dispatch["conversation_id"] in (None,cid), "PROJECT_RECOVERY_CHAT_CHANGED")
+        client = (factory or u.client_for)(settings,timeout=45)
+        try:
+            data = client._get_conversation_payload(cid)
+        except j.Blocked:
+            raise
+        except Exception:
+            raise j.Blocked("PROJECT_RECOVERY_READ_FAILED") from None
+        node = data["mapping"][data["current_node"]]
+        mid = node["message"]["id"]
+        cp.identity(mid)
+        uid = dispatch["user_message_id"]
+        j.require(mid!=uid and node["message"]["author"]["role"]=="assistant",
+                  "PROJECT_RECOVERY_NOT_FINAL")
+        observed = u.seal(dict(intent_sha256=intent["sha256"], conversation_id=cid,
+                               assistant_message_id=mid,user_message_id=uid))
+        try:
+            return cp._canonical_turn_receipt(client,canonical,prompt,accept,turn,intent,
+                                              observed,recovery_payload=data)
+        except j.Blocked:
+            raise
+        except Exception:
+            raise j.Blocked("PROJECT_RECOVERY_NOT_VERIFIED") from None
+
+
+def unfinished(text):
+    # Older deployed workers supplied a prose report instead of a progress tag.
+    lines = text.strip().splitlines()
+    if any(line.startswith("CODEXIA_PROGRESS:") for line in lines):
+        return [line for line in lines if line.startswith("CODEXIA_PROGRESS:")] == [
+            "CODEXIA_PROGRESS: INCOMPLETE"] and lines[-1]=="CODEXIA_PROGRESS: INCOMPLETE"
+    return ("Incomplete — no draft delivered" in text and
+            "I did not complete the source-level investigation" in text and
+            not any(word in text.lower() for word in ("access denied","approval required","blocked by")))
+
+
+def path(root, number):
+    return root / ("native-followup-%02d" % number)
+
+
+def request(plan, prior, number):
+    prompt = f"""Continue the same unfinished assignment in {plan['repository']}.
+Keep the original direction, login, immutable base {plan['base_commit']}, restrictions
+and sole authorized branch {plan['branch']}. Verify the original account and base
+before proceeding. Inspect relevant source and tests, then implement a distinct
+useful improvement with tests and one draft PR if justified. Do not duplicate
+work. No merge, live effects or workflow changes. Respect all approval gates.
+Report evidence. End with CODEXIA_PROGRESS: BLOCKED for a real blocker,
+CODEXIA_PROGRESS: STOP for no justified work, or CODEXIA_PROGRESS: INCOMPLETE
+only if productive investigation remains unfinished and no write has occurred.
+Continuation {number} of {LIMIT}."""
+    body = dict(schema="codexia.native-followup.v1",number=number,
+                plan_sha256=plan["sha256"],prior_sha256=prior["sha256"],
+                continuation=prior["anchor"],native_chat=True,prompt_sha256=j.sha(prompt))
+    return prompt,body
+
+
+def replay(root, count, receipt):
+    from . import native_delegation as nd
+    j.require(type(count) is int and 1<=count<=LIMIT+1,"PROJECT_TURN_COUNT")
+    plan = nd._read(root/"plan.json")
+    for number in range(1,count):
+        _,body = request(plan,receipt,number)
+        turn = path(root,number)
+        j.require(nd._read(turn/"intent.json")==u.seal(body),"PROJECT_FOLLOWUP_CHANGED")
+        receipt = cp._read_turn_receipt(turn,u.seal(body),nd._accept)
+    return receipt
+
+
+def advance(root,job,plan,report,result,read,approve,progress,factory,canonical):
+    from . import native_delegation as nd
+    for number in range(1,LIMIT+1):
+        turn = path(root,number)
+        claimed = cp._exists(turn/"claimed.json")
+        if not claimed:
+            if (result.get("reason")!="branch_not_observed" or not result["main_unchanged"]
+                    or not unfinished(report["text"])):
+                return report,result,number
+            progress("Verified unfinished investigation. Continuing the same chat "
+                     f"({number}/{LIMIT}); original scope only.")
+            approve()
+            j.require(u.seal(nd._plan(job,plan["execution"]["actor"],read))==plan,
+                      "NATIVE_BASE_CHANGED")
+            result = nd.observe(plan,read)
+            if result.get("reason")!="branch_not_observed" or not result["main_unchanged"]:
+                return report,result,number
+        prompt,body = request(plan,report,number)
+        cp._folder(turn)
+        intent = nd._save(turn/"intent.json",body)
+        if claimed and not cp._exists(turn/"observed.json"):
+            report = recover(turn,intent,job["settings"],prompt,report["anchor"]["conversation_id"],
+                             factory,canonical,nd._accept)
+        else:
+            try:
+                report = cp._fresh_turn(turn,intent,job["settings"],prompt,nd._accept,
+                                        client_for=factory,canonical=canonical)
+            except Exception:
+                if cp._exists(turn/"claimed.json") and not cp._exists(turn/"receipt.json"):
+                    raise j.Blocked("PROJECT_FOLLOWUP_UNKNOWN_NO_RESEND") from None
+                raise
+        result = nd.observe(plan,read)
+    return report,result,LIMIT+1

@@ -156,9 +156,9 @@ def _exists(path):
     return path.exists() or path.is_symlink()
 
 
-def _canonical_turn_receipt(client, canonical, prompt, accept, path, intent, observed):
+def _canonical_turn_receipt(client, canonical, prompt, accept, path, intent, observed, *, recovery_payload=None):
     cid, uid, mid = (observed[k] for k in ("conversation_id", "user_message_id", "assistant_message_id"))
-    payload = client._get_conversation_payload(cid)
+    payload = client._get_conversation_payload(cid) if recovery_payload is None else recovery_payload
     j.require(type(payload) is dict and all(payload.get(k) in (None,cid)
               for k in ("conversation_id","id")), "BOOTSTRAP_CONVERSATION_CHANGED")
     text = canonical(payload, conversation_id=cid, user_id=uid, message_id=mid)
@@ -209,6 +209,9 @@ def _canonical_turn_receipt(client, canonical, prompt, accept, path, intent, obs
               anchor=anchor, text=text)
     if "media_manifest" in intent:body["media_prepared_sha256"]=ack["sha256"]
     row=u.seal(body)
+    if recovery_payload is not None:
+        # Commit the recovered observation only after all ordinary checks.
+        rt.write_new(path / "observed.json", observed)
     rt.write_new(path / "receipt.json", row)
     return _read_turn_receipt(path,intent,accept)
 

@@ -68,6 +68,9 @@ def _source(registry,activity):
               "NATIVE_WORK_SCOPE_CHANGED")
     refs=[_ref(root,job,root/"native-turn"/"receipt.json","chat-receipt"),
           _ref(root,job,root/"result.json","draft-observation")]
+    from . import native_watch
+    for number in range(1,previous.get("outer_chat_requests",1)):
+        refs.append(_ref(root,job,native_watch.path(root,number)/"receipt.json","pre-draft-followup"))
     origin=None
     if cp._exists(root/"successor-origin.json"):
         origin=nd._read(root/"successor-origin.json")

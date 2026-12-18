@@ -40,7 +40,9 @@ def add_parser(subparsers):
     p.add_argument('goal',help='Work goal in your own words');p.add_argument('--attempt',default='default',help='Explicit label for intentionally distinct identical work')
     command('resume',work=True)
     p=command('continue-project',work=True);p.add_argument('--direction',required=True,help='Project direction; Codexia chooses the next useful task')
-    p=command('own-project');target=p.add_mutually_exclusive_group(required=True)
+    p=command('own-project')
+    p.add_argument('--recover-chat',help='Verify a pending initial dispatch by exact conversation UUID without resending')
+    target=p.add_mutually_exclusive_group(required=True)
     target.add_argument('--work',help='Existing canonical Work')
     target.add_argument('--repository',help='Start or resume responsibility by repository')
     p.add_argument('--auth-file',type=Path);p.add_argument('--github-login')
@@ -122,9 +124,10 @@ def dispatch(x,service):
     if action=='own-project':
         from codexia_manual_agent.standalone_host.product_service import own_project
         options={}
+        j.require(x.recover_chat is None or x.repository is not None,"PROJECT_RECOVERY_REPOSITORY_REQUIRED")
         if x.repository is not None:
             j.require(x.auth_file is not None and x.github_login is not None,'PROJECT_ENTRY_IDENTITY_REQUIRED')
-            options=dict(repository=x.repository,auth_file=str(x.auth_file.absolute()),login=x.github_login)
+            options=dict(repository=x.repository,auth_file=str(x.auth_file.absolute()),login=x.github_login,recover_chat=x.recover_chat)
         else:
             j.require(x.auth_file is None and x.github_login is None,'PROJECT_ENTRY_IDENTITY_ONLY')
         return own_project(x.registry,x.work,x.direction,approve=lambda:confirm('START PROJECT RESPONSIBILITY'),

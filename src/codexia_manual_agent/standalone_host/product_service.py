@@ -52,7 +52,7 @@ class ProductService:
 
 def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,progress,
                     follow_through_image=None,follow_through_ci=False,follow_through_rounds=2,read=None,client_for=None,canonical=None,
-                    research_client_for=None,research_canonical=None,run=None,sleep=None,successor_origin=None,project_direction=None):
+                    research_client_for=None,research_canonical=None,run=None,sleep=None,successor_origin=None,project_direction=None,recover_chat=None):
     """One foreground product journey using existing durable native operations.
 
     Optional follow-through has an explicit one-invocation budget: one initial
@@ -100,6 +100,7 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
                  read=read,client_for=client_for,canonical=canonical)
     if successor_origin is not None:options["successor_origin"]=successor_origin
     if project_direction is not None:options["project_direction"]=project_direction
+    if recover_chat is not None:options["recover_chat"]=recover_chat
     initial=nd.delegate(registry,repository,goal,auth_file,**options)
     # Pending CI is not a cognitive decision to stop. Observe the existing
     # dispatch until settled, blocked or cancelled in the semantic route.
@@ -236,13 +237,16 @@ def continue_project(registry,wid,direction,**kwargs):
     return select_and_continue(registry,wid,direction,**kwargs)
 
 
-def _project_entry(registry,repository,direction,auth_file,login,options):
+def _project_entry(registry,repository,direction,auth_file,login,options,recover_chat=None):
     """Resolve existing project Work or admit a first draft-delivery objective."""
     from codexia_manual_agent.standalone_host import native_delegation as nd, native_successor as ns, native_work as nw, project_discovery as d
     j.require(auth_file is not None and login is not None,"PROJECT_ENTRY_IDENTITY_REQUIRED")
     repository=d._repo(repository)
     auth_file=u.settings(auth_file)["auth_file"]
     current=nw.link_project(registry,repository)
+    if recover_chat is not None:
+        j.require(current["state"]=="initial_delegation_pending","PROJECT_RECOVERY_NOT_PENDING")
+        options=dict(options,recover_chat=recover_chat)
     if current["state"]=="no_native_activity":
         return delegate_native(registry,repository,ns.root_goal(direction),auth_file,
                                attempt="project-root",login=login,project_direction=direction,
@@ -266,7 +270,7 @@ def _project_entry(registry,repository,direction,auth_file,login,options):
 
 def own_project(registry,wid,direction,*,approve,progress,read=None,selector_client_for=None,
                 selector_canonical=None,client_for=None,canonical=None,sleep=None,
-                repository=None,auth_file=None,login=None):
+                repository=None,auth_file=None,login=None,recover_chat=None):
     """Foreground project responsibility: one consent, no fixed Work count.
 
     Every new objective is explicitly a reviewable draft delivery. Product
@@ -275,6 +279,12 @@ def own_project(registry,wid,direction,*,approve,progress,read=None,selector_cli
     """
     from codexia_manual_agent.standalone_host import native_successor as ns,native_completion as nc,native_work as nw
     j.require((wid is None)==(repository is not None),"PROJECT_ENTRY_TARGET")
+    j.require(recover_chat is None or repository is not None,"PROJECT_RECOVERY_REPOSITORY_REQUIRED")
+    if client_for is None:
+        from . import native_watch
+        def client_for(settings,*,timeout):
+            return native_watch.guard_reads(u.client_for(settings,timeout=timeout),progress)
+        if selector_client_for is None:selector_client_for=client_for
     admitted=False
     delivered=[]
     def consent():
@@ -292,7 +302,7 @@ def own_project(registry,wid,direction,*,approve,progress,read=None,selector_cli
                  canonical=canonical,sleep=sleep)
     first_ready=False
     if repository is not None:
-        entry,driven=_project_entry(registry,repository,direction,auth_file,login,options)
+        entry,driven=_project_entry(registry,repository,direction,auth_file,login,options,recover_chat)
         if driven and entry["state"] not in ("model_recommends_review","completed","native_acceptance_pending"):
             return dict(entry,delivered=delivered,project_completed=False)
         wid=entry["work_id"]

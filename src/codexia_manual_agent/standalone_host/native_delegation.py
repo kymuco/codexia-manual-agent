@@ -169,7 +169,7 @@ def observe(plan,read):
 
 
 def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress,
-             read=None,client_for=None,canonical=None,successor_origin=None,project_direction=None):
+             read=None,client_for=None,canonical=None,successor_origin=None,project_direction=None,recover_chat=None):
     j.require(project_direction is None or successor_origin is None,"PROJECT_ROOT_OR_SUCCESSOR")
     repository=d._repo(repository)
     p.text(goal,1600)
@@ -228,6 +228,19 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
                           "SUCCESSOR_BASIS_CHANGED")
             turn=cp._folder(root/"native-turn")
             prompt=_prompt(job,plan)
+            watched=origin is not None and origin.get("delivery_policy")==successor.DELIVERY_POLICY
+            if watched:
+                extended=prompt+("\nIf investigation is incomplete with no writes or blockers, end with "
+                                 "CODEXIA_PROGRESS: INCOMPLETE. For blockers end with CODEXIA_PROGRESS: BLOCKED. "
+                                 "For no useful work end with CODEXIA_PROGRESS: STOP.")
+                if not cp._exists(turn/"intent.json") or _read(turn/"intent.json")["prompt_sha256"]==j.sha(extended):
+                    prompt=extended
+            if recover_chat is not None:
+                j.require(watched and cp._exists(turn/"claimed.json") and cp._exists(root/"approval.json"),
+                          "PROJECT_RECOVERY_NOT_CLAIMED")
+                if cp._exists(turn/"observed.json"):
+                    j.require(_read(turn/"observed.json")["conversation_id"]==recover_chat,
+                              "PROJECT_RECOVERY_CHAT_CHANGED")
             intent=_save(turn/"intent.json",dict(schema=SCHEMA,plan_sha256=plan["sha256"],
                                                 prompt_sha256=j.sha(prompt),native_chat=True))
             if cp._exists(root/"result.json"):
@@ -253,7 +266,13 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
             pc.reserve(project,job,plan["repository_id"])
             report=None
             if cp._exists(turn/"claimed.json") and not (cp._exists(turn/"observed.json") or cp._exists(turn/"receipt.json")):
-                progress("Previous chat outcome is unknown; observing GitHub only. No resend.")
+                if recover_chat is None:
+                    progress("Previous chat outcome is unknown; observing GitHub only. No resend.")
+                else:
+                    from . import native_watch
+                    report=native_watch.recover(turn,intent,settings,prompt,recover_chat,
+                                                client_for,canonical,_accept)
+                    progress("Original dispatch and canonical reply verified. No resend.")
             else:
                 if not cp._exists(turn/"claimed.json"):
                     current=_plan(job,login,read)
@@ -269,6 +288,11 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
                         raise j.Blocked("NATIVE_OUTCOME_UNKNOWN") from None
                     raise
             result=observe(plan,read)
+            count=1
+            if watched and report is not None:
+                from . import native_watch
+                report,result,count=native_watch.advance(root,job,plan,report,result,read,approve,
+                                                          progress,client_for,canonical)
             # A known draft cannot silently be replaced while waiting for CI.
             bound=root/"draft-bound.json"
             if cp._exists(bound):
@@ -281,7 +305,7 @@ def delegate(registry,repository,goal,auth_file,*,attempt,login,approve,progress
                 j.require(ci is not None and ci["run_id"]==_read(run)["run_id"],"NATIVE_CI_RUN_CHANGED")
             elif ci is not None and ci["run_id"] is not None:
                 _save(run,dict(plan_sha256=plan["sha256"],run_id=ci["run_id"]))
-            result.update(goal=goal,mode="native-chat",activity=str(root),outer_chat_requests=1,
+            result.update(goal=goal,mode="native-chat",activity=str(root),outer_chat_requests=count,
                           chat_receipt_sha256=report["sha256"] if report else None,
                           conversation_id=report["anchor"]["conversation_id"] if report else None,
                           report=report["text"] if report else None)
