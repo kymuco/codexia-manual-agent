@@ -26,7 +26,8 @@ class ChatFixture:
         return prompt.splitlines()[-1]
 
     def send(self,prompt,*,model,temporary,conversation,on_dispatch_identity,on_event,**kw):
-        assert model=="gpt-6-instant" and temporary is False
+        assert model=="gpt-6-2" and temporary is False
+        assert kw["reasoning_effort"] is None
         cid,uid,parent,mid=(str(uuid4()) for _ in range(4))
         if conversation is not None:
             assert set(conversation)=={"conversation_id","parent_message_id"}

@@ -19,9 +19,8 @@ class NativeChat(ChatFixture):
         self.effect()
         return "Normal prose report, not JSON."
     def send(self,prompt,**kw):
-        assert kw["model"]=="gpt-6" and kw["reasoning_effort"]=="high"
+        assert kw["model"]=="gpt-6-2" and kw["reasoning_effort"] is None
         assert kw["verify_final_text"] is True and kw["conversation"] is None
-        kw["model"]="gpt-6-instant"
         return super().send(prompt,**kw)
 
 

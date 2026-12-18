@@ -25,10 +25,9 @@ class Chat(ChatFixture):
             return report+"\n"+self.judgment(len(self.sends)-1)
         return report
     def send(self,prompt,**kw):
-        assert kw["model"]=="gpt-6" and kw["reasoning_effort"]=="high"
+        assert kw["model"]=="gpt-6-2" and kw["reasoning_effort"] is None
         assert kw["verify_final_text"] is True
         self.parents.append(copy.deepcopy(kw["conversation"]))
-        kw["model"]="gpt-6-instant"
         return super().send(prompt,**kw)
 
 
