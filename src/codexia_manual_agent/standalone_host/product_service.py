@@ -147,6 +147,8 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
         slot=work["feedback_rounds"]
         eligible=("feedback_approval_required","research_witness_approval_required",
                   "awaiting_new_evidence")
+        if follow_through_ci:
+            eligible+=("feedback_recovery_required",)
         if observed["state"] not in eligible:
             return result(observed["state"],observation=observed,**latest)
         if not follow_through_ci and slot>=follow_through_rounds:
@@ -156,12 +158,18 @@ def delegate_native(registry,repository,goal,auth_file,*,attempt,login,approve,p
             # No local or portable witness scheduling, no new research chat.
             # Continue only on an unconsumed CI observation. Do not silently
             # take over a previously started experiment or reviewed frontier.
-            if (observed["state"] not in ("feedback_approval_required","awaiting_new_evidence")
+            if (observed["state"] not in ("feedback_approval_required","awaiting_new_evidence","feedback_recovery_required")
                     or ns.folder(root,slot).exists() or nv.folder(root,slot).exists()):
                 return result(observed["state"],observation=observed,**latest)
         elif (nv.folder(root,slot)/"intent.json").exists() and not ns.result_path(root,slot).exists():
             return result(observed["state"],observation=observed,**latest)
-        if (root/"feedback-v1"/f"{slot+1:04d}"/"round.json").exists():
+        pending=root/"feedback-v1"/f"{slot+1:04d}"
+        if (pending/"round.json").exists():
+            record=nd._read(pending/"round.json")
+            if (not follow_through_ci or record.get("judgment_mode")!=nf.JUDGMENT_MODE
+                    or record["evidence"] or (pending/"turn"/"claimed.json").exists()):
+                return result(observed["state"],observation=observed,**latest)
+        elif observed["state"]=="feedback_recovery_required":
             return result(observed["state"],observation=observed,**latest)
         if not follow_through_ci:
             research=ns.propose(registry,wid,approve=consent,progress=progress,read=read,

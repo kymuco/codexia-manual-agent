@@ -265,7 +265,9 @@ def continue_activity(registry,activity,*,round=1,evidence="",approve,progress,
             if not cp._exists(turn/"claimed.json"):
                 fresh=_current(plan,read,previous)
                 j.require(all(fresh[k]==v for k,v in record["observation"].items()),"FEEDBACK_EVIDENCE_STALE")
-                if not cp._exists(path/"approval.json"):
+                if semantic:
+                    j.require(record.get("judgment_mode")==JUDGMENT_MODE,"FEEDBACK_MODE_CHANGED")
+                if semantic or not cp._exists(path/"approval.json"):
                     progress(prompt)
                     progress("One continuation of the existing draft. Prompt scope is not a provider ACL. No automatic resend or merge.")
                     approve()

@@ -279,6 +279,9 @@ def select_and_continue(registry,wid,direction,*,approve,progress,read=None,
         source=nw._source(registry,root)
         view=r.status(registry,wid)
         _prior(source,view)
+        origin=source["origin"]
+        if draft_delivery and origin and origin.get("delivery_policy")==DELIVERY_POLICY:
+            j.require(origin["delivery_direction"]==direction,"PROJECT_RESPONSIBILITY_DIRECTION_CHANGED")
         path=root/FOLDER
         plan=nd._read(root/"plan.json")
         selected_read=nd.GhRead(plan["repository"],plan["branch"]) if read is None else read
@@ -293,6 +296,11 @@ def select_and_continue(registry,wid,direction,*,approve,progress,read=None,
                 j.require(intent==u.seal(_intent(source,view,context)) and context["direction"]==direction,
                           "SUCCESSOR_INTENT_CHANGED")
                 j.require((context.get("delivery_policy")==DELIVERY_POLICY)==draft_delivery,"SUCCESSOR_DELIVERY_MODE")
+                if draft_delivery and not cp._exists(path/"approval.json"):
+                    j.require(not cp._exists(turn/"claimed.json"),"SUCCESSOR_APPROVAL_CHANGED")
+                    consent()
+                    _assert_basis(source,context,selected_read)
+                    nd._save(path/"approval.json",dict(intent_sha256=intent["sha256"],decision="START PROJECT WORK"))
             else:
                 context=_context(source,view,direction,selected_read,draft_delivery=draft_delivery)
                 body=_intent(source,view,context)
