@@ -127,6 +127,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    from codexia_manual_agent.standalone_host import tasks
+    tasks.add_commands(subparsers)
+
     run_parser = subparsers.add_parser(
         "run",
         help="Create a read-only session and optionally run a bounded agent task.",
@@ -730,7 +733,10 @@ def _work_command(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args((sys.argv[1:] if argv is None else argv) or ["ask"])
+    if args.command in ("ask", "show", "tasks", "publish"):
+        from codexia_manual_agent.standalone_host import tasks
+        return tasks.run(args)
     if args.command == "runtime":
         from codexia_manual_agent.standalone_host.product_cli import run as run_runtime
         return run_runtime(args)

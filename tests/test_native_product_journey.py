@@ -1097,6 +1097,7 @@ def test_task_archive_only_after_consent(tmp_path,monkeypatch):
         if path=="user":return {"login":"kymuco"}
         if path.endswith("/github-workspace"):
             return {"full_name":"kymuco/github-workspace","default_branch":"main","id":1467599023,"permissions":{"push":True}}
+        if path.endswith("/git/ref/heads/main"):return {"object":{"sha":"a"*40}}
         return {"sha":"a"*40,"tree":{"sha":"b"*40}}
     monkeypatch.setattr(task,"api",api)
     monkeypatch.setattr("builtins.input",lambda _:"no")
