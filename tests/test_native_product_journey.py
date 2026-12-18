@@ -1029,3 +1029,84 @@ def test_project_watch_stops_on_ambiguous_or_blocked_report():
     for reason in ("Permission denied","I need approval","Branch created: yes","CODEXIA_PROGRESS: STOP"):
         assert not watch.unfinished(old+" "+reason,legacy=True)
         assert not watch.unfinished(reason+"\nCODEXIA_PROGRESS: INCOMPLETE")
+
+
+def _task_env(tmp_path,monkeypatch):
+    from codexia_manual_agent.standalone_host import tasks as task, cwa_transport as u
+    from test_chat_provisioning import ChatFixture
+    chat=ChatFixture()
+    auth=tmp_path/"auth.json"
+    auth.write_text("fixture only")
+    monkeypatch.setenv("CODEXIA_HOME",str(tmp_path/"home"))
+    monkeypatch.setenv("CODEXIA_AUTH_FILE",str(auth))
+    monkeypatch.setattr(u,"check_settings",u.validate_settings)
+    monkeypatch.setattr(task,"transport",lambda: (lambda *a,**kw:chat,chat.canonical))
+    return task,chat
+
+
+def test_task_without_repo_cli_and_offline_read(tmp_path,monkeypatch,capsys):
+    from codexia_manual_agent.cli import main
+    task,chat=_task_env(tmp_path,monkeypatch)
+    chat.response_text=lambda p:"План\nCODEXIA_TASK: DONE"
+    monkeypatch.setattr("builtins.input",lambda _:"Составь план")
+    assert main([])==0
+    assert len(chat.sends)==1 and "Составь план" in chat.sends[0][1]
+    root=next(task.home().iterdir())
+    assert (root/"result.md").read_text(encoding="utf-8").strip()=="План"
+    monkeypatch.delenv("CODEXIA_AUTH_FILE")
+    assert main(["tasks"])==main(["show",root.name])==0
+    assert "План" in capsys.readouterr().out
+    assert main(["ask","--resume",root.name])==0
+    assert len(chat.sends)==1
+
+
+@pytest.mark.parametrize("marker,count",[("INCOMPLETE",3),("BLOCKED",1),("DONE",1),("UNKNOWN",1)])
+def test_task_followup_budget(tmp_path,monkeypatch,marker,count):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    chat.response_text=lambda p:f"Report {len(chat.sends)}\nCODEXIA_TASK: {marker}"
+    root=task.start("Investigate options")
+    task.drive(root)
+    task.drive(root)
+    assert len(chat.sends)==count and len({c for c,p in chat.sends})==1
+    assert (root/"result.md").read_text().startswith(f"Report {count}")
+
+
+def test_task_recover_exact_message_no_resend(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    root=task.start("Investigate options")
+    chat.response_text=lambda p:"Evidence\nCODEXIA_TASK: DONE"
+    chat.mode="lost"
+    with pytest.raises((TimeoutError,j.Blocked)): task.drive(root)
+    chat.mode="normal"
+    with pytest.raises(j.Blocked): task.drive(root)
+    task.drive(root,recover=chat.last)
+    assert len(chat.sends)==1
+    assert (root/"result.md").read_text().strip()=="Evidence"
+
+
+def test_task_archive_only_after_consent(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    root=task.start("Private request")
+    chat.response_text=lambda p:"Answer\nCODEXIA_TASK: DONE"
+    task.drive(root)
+    writes=[]
+    def api(path,body=None):
+        if body is not None:
+            writes.append((path,body))
+            return {"sha":"c"*40,"object":{"sha":"c"*40},"ref":"refs/heads/"+body.get("ref","").removeprefix("refs/heads/")}
+        if path=="user":return {"login":"kymuco"}
+        if path.endswith("/github-workspace"):
+            return {"full_name":"kymuco/github-workspace","default_branch":"main","id":1467599023,"permissions":{"push":True}}
+        return {"sha":"a"*40,"tree":{"sha":"b"*40}}
+    monkeypatch.setattr(task,"api",api)
+    monkeypatch.setattr("builtins.input",lambda _:"no")
+    task.publish(root)
+    assert not writes
+    monkeypatch.setattr("builtins.input",lambda _:"PUBLISH")
+    task.publish(root)
+    assert writes[-1][1]["ref"]=="refs/heads/codexia/tasks/"+root.name
+    assert all("Private request" not in str(b) for _,b in writes)
+    assert any("Answer" in str(b) for _,b in writes)
+    before=len(writes)
+    task.publish(root)
+    assert len(writes)==before
