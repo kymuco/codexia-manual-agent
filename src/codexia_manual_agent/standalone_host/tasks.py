@@ -134,12 +134,23 @@ def result_stem(root):
 
 
 def history(root):
+    job=u.read_sealed(root/"task.json")
+    j.require(job["task_id"]==root.name,"TASK_CHANGED")
+    print("Цель ·",display(job["goal"]))
+    shown=set()
     for path in sorted(root.glob("*/notes.md"),key=lambda p: (
             int(p.parent.name.split("-")[-1]),p.parent.name.startswith("review-"))):
         folder=cp.r.safe_path(path.parent)
         intent=u.read_sealed(folder/"intent.json")
         receipt=cp._read_turn_receipt(folder,intent,accept)
-        print(folder.name,intent.get("role",""),display(receipt["text"]),sep="\n")
+        cid=receipt["anchor"]["conversation_id"]
+        role=intent.get("role","worker").title()
+        if cid not in shown:
+            cp.identity(cid)
+            print(role,"· https://chatgpt.com/c/"+cid)
+            shown.add(cid)
+        print(folder.name,role)
+        print(display(receipt["text"]))
 
 
 def saved(root):

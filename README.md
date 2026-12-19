@@ -51,7 +51,7 @@ not a tool audit. Use `--review` to request extra independent checks.
 Tasks run in the foreground without a default message cap. Each exchange uses
 additional requests. `--max-turns 5` budgets five new messages across both chats
 for this invocation. PAUSED retains the task. Use `codexia history ID` for
-the dialogue and `codexia ask --resume ID` after interruption. Identical
+the goal, private chat links and dialogue. Use `codexia ask --resume ID` after interruption. Identical
 assignments stop with STALLED. Malformed routing stops with REVIEW.
 A lost follow-up is checked without resending. For a lost first message supply
 `--recover-chat UUID` for the affected chat. Check remote effects before retrying.
@@ -64,7 +64,7 @@ kymuco account, previews the exact Markdown and requires `PUBLISH`. It creates
 `artifacts/TASK_ID.md` on a new `codexia/tasks/TASK_ID` branch of
 `kymuco/github-workspace`. No automatic push to main, merge, or pull request.
 An interrupted publication may already have created its branch. Check it first.
-For repository edits and draft CI, continue to use `runtime delegate`.
+For the separate governed draft workflow, use `runtime delegate` instead.
 
 ## Core idea
 

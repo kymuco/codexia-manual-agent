@@ -18,7 +18,8 @@ actual observations from assumptions, including tool access and test status."""
 MANAGER = COMMON + """
 You are the persistent Codexia Controller. Own the goal through delivery.
 Analyze the user's need and success criteria yourself or delegate investigation.
-Choose the strategy. Give the Worker substantial outcome-oriented assignments
+For implementation, delegate execution to the Worker. Supply enough context
+for a fresh Worker to act, including applicable prior decisions. Give the Worker substantial outcome-oriented assignments
 with room to act independently. You can inspect evidence directly. Leave
 repository changes to the Worker so that only one actor writes.
 After each report reassess what was achieved against the original request.
@@ -103,6 +104,8 @@ def run(root, job, recover, max_turns, review):
         parents[role] = receipt
         t.write_result(path, receipt["text"], "notes.md")
         answer = receipt["text"]
+        if fresh and role == "worker":
+            print("Worker ·", t.display(answer[:240]), flush=True)
         if role == "controller":
             action, answer = route(answer)
             if action == "ACCEPT":

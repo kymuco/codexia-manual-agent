@@ -1311,7 +1311,11 @@ def test_controller_owns_cli_and_both_chats_across_resume_and_after(tmp_path,mon
     assert main(["ask","--resume",root.name])==0
     assert task.saved(root)==("DONE","Delivered abc\n")
     assert main(["history",root.name])==0
-    assert "Check run for abc" in capsys.readouterr().out
+    history=capsys.readouterr().out
+    assert "Check run for abc" in history and "Improve kymuco/demo" in history
+    assert history.count("https://chatgpt.com/c/")==2
+    assert "Controller · https://chatgpt.com/c/"+chat.sends[0][0] in history
+    assert "Worker · https://chatgpt.com/c/"+chat.sends[1][0] in history
     assert main(["ask","--resume",root.name])==0 and len(chat.sends)==5
     assert main(["ask","--after",root.name,"Verify again"])==0
     child=next(p for p in task.home().iterdir() if p!=root)
