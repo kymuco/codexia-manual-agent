@@ -84,7 +84,7 @@ def accept(text):
 
 def parse(text):
     body,_,last = text.strip().rpartition("\n")
-    if body.strip() and last.strip() in ("CODEXIA_TASK: DONE","CODEXIA_TASK: BLOCKED",
+    if body.strip() and "CODEXIA_TASK:" not in body and last.strip() in ("CODEXIA_TASK: DONE","CODEXIA_TASK: BLOCKED",
                                          "CODEXIA_TASK: INCOMPLETE"):
         return last.split()[-1],body.strip()+"\n"
     return "REVIEW",text.strip()+"\n"

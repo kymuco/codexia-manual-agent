@@ -32,14 +32,22 @@ The local task directory is `CODEXIA_HOME/tasks` if configured, otherwise
 Keep it private. It contains the task, conversation identifiers, replies and
 a UTF-8 `result.md`. Make a copy to edit. The archive command verifies the original.
 
-Each task can request two additional turns for explicitly unfinished work.
-An unchanged reply stops the loop. DONE means the worker reports a ready
-document. It conveys no independent validation or Gen2 completion.
-BLOCKED, INCOMPLETE and REVIEW require attention. Use `--after` to clarify
-or refine the most recent answer in its original chat under a new task ID.
-Use `--resume` for interrupted work. If a first response was lost, add
-`--recover-chat UUID` from the original conversation URL. Without a recorded
-dispatch, inspect the chat manually. Never replay a possibly delivered message.
+Personal tasks run in the foreground without a default turn ceiling. The worker
+continues in one conversation, recording concise checkpoints until DONE.
+A separate read-only controller checks similar checkpoints, every fifth
+unfinished turn and final candidates from turn four onward. Use `--review`
+at creation for short candidates too. Review can send the goal and evidence
+to another chat and uses additional requests. It cannot authorize publication.
+DONE is a reported result and does not guarantee independent factual verification.
+
+Use `codexia ask --max-turns 5` to budget new worker and review messages for
+one invocation. PAUSED retains the task. Use `codexia history ID` to inspect
+checkpoints and `codexia ask --resume ID` after a pause or interruption.
+Resuming a legacy INCOMPLETE task keeps result.md and writes final.md.
+A lost follow-up is checked in its original conversation without resending.
+For a lost first message supply `--recover-chat UUID` for the affected chat.
+Without recorded dispatch inspect manually. BLOCKED, STALLED or REVIEW
+need attention. Use `--after ID` to clarify in the worker chat as a new task.
 
 Only `publish` invokes the GitHub CLI to export a DONE result. It checks the
 kymuco account, previews the exact Markdown and requires `PUBLISH`. It creates

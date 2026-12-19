@@ -108,6 +108,9 @@ class Session:
         except Exception:
             if cp._exists(path/"claimed.json") and not cp._exists(path/"dispatch.json"):
                 raise j.Blocked("TASK_DISPATCH_NOT_RECORDED") from None
+            if (not claimed and cid and cp._exists(path/"dispatch.json")
+                    and not cp._exists(path/"observed.json")):
+                return watch.recover(path,intent,settings,prompt,cid,factory,canonical,t.accept)
             if cp._exists(path/"claimed.json") and not cp._exists(path/"receipt.json"):
                 raise j.Blocked("TASK_REPLY_UNCONFIRMED_NO_RESEND") from None
             raise
@@ -156,12 +159,14 @@ def drive(root,*,recover=None,max_turns=None,review=False):
         for n in count(1):
             turn=checkpoint(root,n)
             prompt,intent=worker_request(job,n,prior,feedback)
+            old_turn=False
             if job["schema"]==1 and cp._exists(turn/"intent.json"):
                 old_prompt,old_intent=t.request(job,n,prior)
                 if u.read_sealed(turn/"intent.json")==old_intent:
+                    old_turn=True
                     prompt,intent=old_prompt,old_intent
             if legacy and n<=legacy["turns"]:
-                j.require(cp._exists(turn/"receipt.json"),"TASK_LEGACY_RECEIPT_MISSING")
+                j.require(old_turn and cp._exists(turn/"receipt.json"),"TASK_LEGACY_RECEIPT_MISSING")
             receipt=session.turn(turn,prompt,intent,prior,f"Ход {n}")
             if receipt is None:
                 return "PAUSED",text
@@ -174,13 +179,25 @@ def drive(root,*,recover=None,max_turns=None,review=False):
                               j.sha(text)==legacy["digest"] and status=="INCOMPLETE",
                               "TASK_LEGACY_RECEIPT_CHANGED")
                 continue
+            if old_turn and status=="INCOMPLETE":
+                following=root/f"turn-{n+1}"/"intent.json"
+                if n==3 or (cp._exists(root/"result.md") and not cp._exists(following)):
+                    t.write_result(root,text)
+                    legacy=u.seal(dict(task=job["sha256"],status=status,turns=n,
+                                       receipt=receipt["sha256"],digest=j.sha(text)))
+                    rt.write_new(root/"result.json",legacy)
+                continue
             feedback=None
             words=tokens(text)
-            repeated=words in seen
+            normalized=" ".join(text.casefold().split())
+            if re.fullmatch(r"(report|turn|step|ход|отчёт)\s*#?\d+",normalized):
+                normalized="counter"
+            fingerprint=j.sha(normalized)
+            repeated=fingerprint in seen
             similar=bool(previous and len(words & previous)>=0.75*len(words | previous))
             previous=words
-            seen.add(words)
-            if status=="INCOMPLETE" and repeated:
+            seen.add(fingerprint)
+            if status in ("INCOMPLETE","DONE") and repeated:
                 status="STALLED"
             audit=(status=="DONE" and (config["review"] or n>=4 or controller is not None))
             audit=audit or (status=="INCOMPLETE" and (similar or n%5==0))
