@@ -10,10 +10,11 @@ The repository name reflects the project's origin as a manually governed coding 
 
 With the web extra installed and your own CWA session configured, run
 `codexia` and type a goal in your language. Or pass it as one quoted argument.
-A task sends a persistent ChatGPT message. It requires neither a checkout nor
-GitHub Actions. Local files and the current directory are not attached.
-The prompt requests read-only research. Connector permissions are controlled
-by the provider. Do not submit credentials or confidential material.
+A persistent Controller chat receives the goal first. It can answer directly,
+delegate to a separate persistent Worker and manage follow-up work.
+Neither a checkout nor GitHub Actions is required. Local files are not attached.
+Both prompts include the GitHub app mention. Availability depends on the
+session. Verify actual changes on GitHub. Never submit credentials.
 
 ```powershell
 codexia ask "Compare three approaches to handling interrupted tasks and recommend one."
@@ -32,22 +33,31 @@ The local task directory is `CODEXIA_HOME/tasks` if configured, otherwise
 Keep it private. It contains the task, conversation identifiers, replies and
 a UTF-8 `result.md`. Make a copy to edit. The archive command verifies the original.
 
-Personal tasks run in the foreground without a default turn ceiling. The worker
-continues in one conversation, recording concise checkpoints until DONE.
-A separate read-only controller checks similar checkpoints, every fifth
-unfinished turn and final candidates from turn four onward. Use `--review`
-at creation for short candidates too. Review can send the goal and evidence
-to another chat and uses additional requests. It cannot authorize publication.
-DONE is a reported result and does not guarantee independent factual verification.
+Give the goal, target and permitted effects in ordinary language. For example:
 
-Use `codexia ask --max-turns 5` to budget new worker and review messages for
-one invocation. PAUSED retains the task. Use `codexia history ID` to inspect
-checkpoints and `codexia ask --resume ID` after a pause or interruption.
-Resuming a legacy INCOMPLETE task keeps result.md and writes final.md.
-A lost follow-up is checked in its original conversation without resending.
-For a lost first message supply `--recover-chat UUID` for the affected chat.
-Without recorded dispatch inspect manually. BLOCKED, STALLED or REVIEW
-need attention. Use `--after ID` to clarify in the worker chat as a new task.
+```powershell
+codexia ask "Review kymuco/example and compare open PRs. Read only."
+codexia ask "Fix the date bug in kymuco/example on a new branch, add tests and open a draft PR. No merge."
+```
+
+The Worker can make authorized remote edits through native tools during the
+task, before any local archive command. Prompts describe scope and account
+(kymuco). They are not a permission sandbox. Use appropriate connector
+permissions. Controller receives every Worker report and chooses the next
+assignment, accepts the report, returns a final answer or describes a blocker.
+A reported DONE is not independent verification. History contains messages,
+not a tool audit. Use `--review` to request extra independent checks.
+
+Tasks run in the foreground without a default message cap. Each exchange uses
+additional requests. `--max-turns 5` budgets five new messages across both chats
+for this invocation. PAUSED retains the task. Use `codexia history ID` for
+the dialogue and `codexia ask --resume ID` after interruption. Identical
+assignments stop with STALLED. Malformed routing stops with REVIEW.
+A lost follow-up is checked without resending. For a lost first message supply
+`--recover-chat UUID` for the affected chat. Check remote effects before retrying.
+Use `--after ID` for a new goal in the same pair of chats. Old tasks resume
+under their original protocol. Following up on a legacy result starts fresh
+with the prior goal and saved answer as background.
 
 Only `publish` invokes the GitHub CLI to export a DONE result. It checks the
 kymuco account, previews the exact Markdown and requires `PUBLISH`. It creates

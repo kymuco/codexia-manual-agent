@@ -133,7 +133,10 @@ def drive(root,*,recover=None,max_turns=None,review=False):
     j.require(max_turns is None or max_turns>0,"TASK_BUDGET_MUST_BE_POSITIVE")
     with rt.owner(root):
         job=u.read_sealed(root/"task.json")
-        j.require(job["task_id"]==root.name and job["schema"] in (1,2),"TASK_CHANGED")
+        j.require(job["task_id"]==root.name and job["schema"] in (1,2,3),"TASK_CHANGED")
+        if job["schema"] == 3:
+            from . import managed
+            return managed.run(root, job, recover, max_turns, review)
         legacy=None
         if cp._exists(root/"result.json"):
             state,text=t.saved(root)

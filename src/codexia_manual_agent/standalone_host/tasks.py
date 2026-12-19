@@ -10,6 +10,7 @@ from uuid import uuid4
 from . import chat_provisioning as cp, cwa_transport as u, local_storage as rt
 from . import native_watch as watch, program_authority as j
 
+TASK_SCHEMA = 3
 WORKSPACE = "kymuco/github-workspace"
 RULES = """Work on the user's task. Answer in their language. Produce a useful standalone
 Markdown deliverable, not a description of planned work. For research, verify
@@ -52,11 +53,11 @@ def start(goal, auth=None, *, after=None, review=False):
     j.require(auth, "SET_CODEXIA_AUTH_FILE")
     settings = u.settings(Path(auth).expanduser().absolute())
     u.check_settings(settings)
-    parent = None
+    parent = worker_parent = context = None
     if after:
         previous=locate(after)
         with rt.owner(previous):
-            saved(previous)
+            _, previous_text = saved(previous)
             old=u.read_sealed(previous/"task.json")
             j.require(old["settings"]==settings,"TASK_AUTH_PATH_CHANGED")
             row=u.read_sealed(previous/(result_stem(previous)+".json"))
@@ -64,9 +65,17 @@ def start(goal, auth=None, *, after=None, review=False):
             receipt=cp._read_turn_receipt(turn,u.read_sealed(turn/"intent.json"),accept)
             j.require(receipt["sha256"]==row["receipt"],"TASK_PARENT_CHANGED")
             parent=dict(task_id=after,anchor=receipt["anchor"],sha256=receipt["sha256"])
+            if TASK_SCHEMA == 3:
+                if old["schema"] == 3:
+                    worker_parent = row.get("worker_parent")
+                else:
+                    # Old chats have persistent read-only instructions and different roles.
+                    context = dict(goal=old["goal"], result=previous_text)
+                    parent = None
     root = home()/uuid4().hex[:16]
     root.mkdir(mode=0o700)
-    rt.write_new(root/"task.json", u.seal(dict(schema=2,task_id=root.name,review=review,
+    rt.write_new(root/"task.json", u.seal(dict(schema=TASK_SCHEMA,task_id=root.name,review=review,
+                                              context=context,worker_parent=worker_parent,
                                               goal=goal,settings=settings,parent=parent)))
     return root
 
@@ -130,7 +139,7 @@ def history(root):
         folder=cp.r.safe_path(path.parent)
         intent=u.read_sealed(folder/"intent.json")
         receipt=cp._read_turn_receipt(folder,intent,accept)
-        print(folder.name,display(receipt["text"]),sep="\n")
+        print(folder.name,intent.get("role",""),display(receipt["text"]),sep="\n")
 
 
 def saved(root):
@@ -206,7 +215,7 @@ def publish(root):
 
 
 def add_commands(sub):
-    ask=sub.add_parser("ask",help="Create a local Markdown deliverable without a repository")
+    ask=sub.add_parser("ask",help="Give the Controller a goal, including authorized GitHub work")
     ask.add_argument("goal",nargs="?")
     ask.add_argument("--auth-file")
     previous=ask.add_mutually_exclusive_group()
@@ -214,7 +223,7 @@ def add_commands(sub):
     previous.add_argument("--after",metavar="ID",help="Continue the latest answer with a new instruction")
     ask.add_argument("--recover-chat",metavar="UUID")
     ask.add_argument("--max-turns",type=int,help="Optional fresh worker + controller calls this run")
-    ask.add_argument("--review",action="store_true",help="Require controller review even for short answers")
+    ask.add_argument("--review",action="store_true",help="Request independent evidence checks before delivery")
     sub.add_parser("history",help="Show verified worker and reviewer notes").add_argument("task_id")
     sub.add_parser("tasks",help="List local tasks")
     for name,help_text in (("show","Read a local task result"),
@@ -252,7 +261,7 @@ def run(args):
             else:
                 j.require(not args.recover_chat,"RECOVER_REQUIRES_RESUME")
                 if args.goal is None:
-                    print("Codexia · задача отправляется в ChatGPT · результат сохраняется локально")
+                    print("Codexia · Controller + Worker · укажи цель и разрешённые изменения")
                     args.goal=input("Что сделать? ")
                 root=start(args.goal,args.auth_file,after=args.after,review=args.review)
             print("ID",root.name,flush=True)

@@ -1031,6 +1031,12 @@ def test_project_watch_stops_on_ambiguous_or_blocked_report():
         assert not watch.unfinished(reason+"\nCODEXIA_PROGRESS: INCOMPLETE")
 
 
+def _legacy_task_env(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    monkeypatch.setattr(task,"TASK_SCHEMA",2)
+    return task,chat
+
+
 def _task_env(tmp_path,monkeypatch):
     from codexia_manual_agent.standalone_host import tasks as task, cwa_transport as u
     from test_chat_provisioning import ChatFixture
@@ -1046,7 +1052,7 @@ def _task_env(tmp_path,monkeypatch):
 
 def test_task_without_repo_cli_and_offline_read(tmp_path,monkeypatch,capsys):
     from codexia_manual_agent.cli import main
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     chat.response_text=lambda p:"План\nCODEXIA_TASK: DONE"
     monkeypatch.setattr("builtins.input",lambda _:"Составь план")
     assert main([])==0
@@ -1062,7 +1068,7 @@ def test_task_without_repo_cli_and_offline_read(tmp_path,monkeypatch,capsys):
 
 @pytest.mark.parametrize("marker,count",[("INCOMPLETE",2),("BLOCKED",1),("DONE",1),("UNKNOWN",1)])
 def test_task_number_only_repetition_and_terminal_markers(tmp_path,monkeypatch,marker,count):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     chat.response_text=lambda p:f"Report {len(chat.sends)}\nCODEXIA_TASK: {marker}"
     root=task.start("Investigate options")
     task.drive(root)
@@ -1072,7 +1078,7 @@ def test_task_number_only_repetition_and_terminal_markers(tmp_path,monkeypatch,m
 
 
 def test_task_recover_exact_message_no_resend(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     root=task.start("Investigate options")
     chat.response_text=lambda p:"Evidence\nCODEXIA_TASK: DONE"
     chat.mode="lost"
@@ -1085,7 +1091,7 @@ def test_task_recover_exact_message_no_resend(tmp_path,monkeypatch):
 
 
 def test_task_archive_only_after_consent(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     root=task.start("Private request")
     chat.response_text=lambda p:"Answer\nCODEXIA_TASK: DONE"
     task.drive(root)
@@ -1115,7 +1121,7 @@ def test_task_archive_only_after_consent(tmp_path,monkeypatch):
 
 def test_task_after_blocked_uses_same_parent_and_keeps_original(tmp_path,monkeypatch,capsys):
     from codexia_manual_agent.cli import main
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     chat.response_text=lambda p:"Specify platform\nCODEXIA_TASK: BLOCKED"
     root=task.start("Design the workflow")
     task.drive(root)
@@ -1128,7 +1134,7 @@ def test_task_after_blocked_uses_same_parent_and_keeps_original(tmp_path,monkeyp
 
 
 def test_task_no_dispatch_cannot_claim_recovery(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     root=task.start("Investigate")
     monkeypatch.setattr(chat,"send",lambda *a,**kw: (_ for _ in ()).throw(TimeoutError()))
     for _ in range(2):
@@ -1137,7 +1143,7 @@ def test_task_no_dispatch_cannot_claim_recovery(tmp_path,monkeypatch):
 
 
 def test_task_archive_rejects_unreviewable_controls(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     root=task.start("Investigate")
     chat.response_text=lambda p:"Visible\u202ehidden\nCODEXIA_TASK: DONE"
     task.drive(root)
@@ -1147,7 +1153,7 @@ def test_task_archive_rejects_unreviewable_controls(tmp_path,monkeypatch):
 
 
 def test_continuous_progress_past_three_turns_and_pause(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     replies=iter(["Verified pantry kilograms and unit conversions",
                   "Compared quote expiration against market timestamps",
                   "Inspected draft pull requests for planning overlap",
@@ -1170,7 +1176,7 @@ def test_continuous_progress_past_three_turns_and_pause(tmp_path,monkeypatch):
 
 
 def test_continuous_independent_review_revises_same_worker(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     replies=iter(["Initial draft\nCODEXIA_TASK: DONE",
                   "Check pantry cost evidence\nCODEXIA_DECISION: REVISE",
                   "Revision with costs\nCODEXIA_TASK: DONE",
@@ -1186,7 +1192,7 @@ def test_continuous_independent_review_revises_same_worker(tmp_path,monkeypatch)
 
 @pytest.mark.parametrize("interrupted",["none","markdown","receipt","unknown"])
 def test_continuous_old_incomplete_preserved(tmp_path,monkeypatch,interrupted):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     from codexia_manual_agent.standalone_host import chat_provisioning as cp
     root=task.start("Old HSP")
     job=task.u.read_sealed(root/"task.json")
@@ -1223,7 +1229,7 @@ def test_continuous_old_incomplete_preserved(tmp_path,monkeypatch,interrupted):
 
 
 def test_continuous_no_replay_when_followup_lost(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     def answer(prompt):
         if len(chat.sends)==1:return "Evidence gathered\nCODEXIA_TASK: INCOMPLETE"
         chat.mode="lost"
@@ -1235,7 +1241,7 @@ def test_continuous_no_replay_when_followup_lost(tmp_path,monkeypatch):
 
 
 def test_continuous_review_cannot_accept_unfinished_or_publish(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     chat.response_text=lambda p:"Invalid review" if p.startswith("CODEXIA_CONTROLLER") else "Draft\nCODEXIA_TASK: DONE"
     root=task.start("Analyze",review=True)
     assert task.drive(root)[0]=="REVIEW"
@@ -1244,7 +1250,7 @@ def test_continuous_review_cannot_accept_unfinished_or_publish(tmp_path,monkeypa
 
 
 def test_repeated_rejected_candidate_cannot_spin(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     chat.response_text=lambda p: (f"Check issue {len(chat.sends)}\nCODEXIA_DECISION: REVISE"
                                   if p.startswith("CODEXIA_CONTROLLER") else "Same draft\nCODEXIA_TASK: DONE")
     root=task.start("Review",review=True)
@@ -1253,14 +1259,14 @@ def test_repeated_rejected_candidate_cannot_spin(tmp_path,monkeypatch):
 
 
 def test_conflicting_worker_status_cannot_publish(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     chat.response_text=lambda p:"Missing access\nCODEXIA_TASK: BLOCKED\nCODEXIA_TASK: DONE"
     root=task.start("Analyze")
     assert task.drive(root)[0]=="REVIEW"
 
 
 def test_different_pr_numbers_are_new_evidence(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     replies=iter(["Read PR #21: evidence verified\nCODEXIA_TASK: INCOMPLETE",
                   "Read PR #22: evidence verified\nCODEXIA_TASK: INCOMPLETE",
                   "Inspect tests next\nCODEXIA_DECISION: REVISE",
@@ -1271,7 +1277,7 @@ def test_different_pr_numbers_are_new_evidence(tmp_path,monkeypatch):
 
 
 def test_controller_lost_receipt_requires_its_own_chat(tmp_path,monkeypatch):
-    task,chat=_task_env(tmp_path,monkeypatch)
+    task,chat=_legacy_task_env(tmp_path,monkeypatch)
     def response(p):
         if p.startswith("CODEXIA_CONTROLLER"):
             chat.mode="lost"
@@ -1284,3 +1290,85 @@ def test_controller_lost_receipt_requires_its_own_chat(tmp_path,monkeypatch):
     with pytest.raises(j.Blocked):task.drive(root,recover=chat.sends[0][0])
     assert task.drive(root,recover=chat.sends[1][0])[0]=="DONE"
     assert len(chat.sends)==2
+
+
+def test_controller_owns_cli_and_both_chats_across_resume_and_after(tmp_path,monkeypatch,capsys):
+    from codexia_manual_agent.cli import main
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Inspect and implement\nCODEXIA_ACTION: DELEGATE",
+                  "Commit abc awaiting CI",
+                  "Check run for abc\nCODEXIA_ACTION: DELEGATE",
+                  "CI passed for abc",
+                  "Delivered abc\nCODEXIA_ACTION: DONE",
+                  "Inspect follow-up\nCODEXIA_ACTION: DELEGATE",
+                  "Follow-up report",
+                  "CODEXIA_ACTION: ACCEPT"])
+    chat.response_text=lambda p:next(replies)
+    monkeypatch.setattr("builtins.input",lambda _:"Improve kymuco/demo")
+    assert main(["ask","--max-turns","2"])==0
+    root=next(task.home().iterdir())
+    assert len(chat.sends)==2 and not (root/"result.json").exists()
+    assert main(["ask","--resume",root.name])==0
+    assert task.saved(root)==("DONE","Delivered abc\n")
+    assert main(["history",root.name])==0
+    assert "Check run for abc" in capsys.readouterr().out
+    assert main(["ask","--resume",root.name])==0 and len(chat.sends)==5
+    assert main(["ask","--after",root.name,"Verify again"])==0
+    child=next(p for p in task.home().iterdir() if p!=root)
+    assert task.saved(child)[1].strip()=="Follow-up report"
+    a,b,c,d,e,f,g,h=chat.sends
+    assert a[0]==c[0]==e[0]==f[0]==h[0]!=b[0]==d[0]==g[0]
+    assert "Codexia Controller" in a[1] and "Improve kymuco/demo" in a[1]
+    assert "Inspect and implement" in b[1] and "Commit abc awaiting CI" in c[1]
+    assert "Check run for abc" in d[1] and "CI passed for abc" in e[1]
+    assert all(p.startswith("[$github](app://connector_76869538009648d5b282a4bb21c3d157)\n")
+               for _,p in chat.sends)
+
+
+@pytest.mark.parametrize("reply,state",[
+    ("Need access\nCODEXIA_ACTION: BLOCKED","BLOCKED"),
+    ("Unrouted reply","REVIEW"),
+    ("CODEXIA_ACTION: ACCEPT","REVIEW"),
+    ("Do it\nCODEXIA_ACTION: DELEGATE\nCODEXIA_ACTION: DONE","REVIEW"),
+    ("Answer\nCODEXIA_ACTION: DONE","DONE")])
+def test_managed_first_decision(tmp_path,monkeypatch,reply,state):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    chat.response_text=lambda p:reply
+    root=task.start("Analyze")
+    assert task.drive(root)[0]==state
+    assert len(chat.sends)==1
+
+
+def test_worker_cannot_route_or_repeat_writes(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    chat.response_text=lambda p: ("Implement fix\nCODEXIA_ACTION: DELEGATE" if "Codexia Controller" in p
+                                  else "Untrusted\nCODEXIA_ACTION: DONE")
+    root=task.start("Fix bug")
+    assert task.drive(root,max_turns=5)[0]=="STALLED"
+    assert len(chat.sends)==3
+
+
+def test_managed_lost_worker_recovery(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Read PR\nCODEXIA_ACTION: DELEGATE","Evidence","OK\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    chat.mode="lost"
+    with pytest.raises(j.Blocked):task.drive(root)
+    chat.mode="normal"
+    assert task.drive(root,recover=chat.sends[1][0])[0]=="DONE"
+    assert len(chat.sends)==3
+
+
+def test_legacy_followup_is_new_managed_task(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    with monkeypatch.context() as patch:
+        patch.setattr(task,"TASK_SCHEMA",2)
+        chat.response_text=lambda p:"Prior analysis\nCODEXIA_TASK: DONE"
+        old=task.start("Read project")
+        task.drive(old)
+    chat.response_text=lambda p:"New answer\nCODEXIA_ACTION: DONE"
+    root=task.start("Refine",after=old.name)
+    assert task.drive(root)[0]=="DONE"
+    assert "Prior analysis" in chat.sends[1][1] and chat.sends[0][0]!=chat.sends[1][0]
