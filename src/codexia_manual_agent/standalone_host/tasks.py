@@ -11,7 +11,6 @@ from . import chat_provisioning as cp, cwa_transport as u, local_storage as rt
 from . import native_watch as watch, program_authority as j
 
 WORKSPACE = "kymuco/github-workspace"
-MAX_TURNS = 3
 RULES = """Work on the user's task. Answer in their language. Produce a useful standalone
 Markdown deliverable, not a description of planned work. For research, verify
 claims with available sources, cite URLs, separate facts from hypotheses and
@@ -41,7 +40,7 @@ def locate(key):
     return cp.r.safe_path(home() / key)
 
 
-def start(goal, auth=None, *, after=None):
+def start(goal, auth=None, *, after=None, review=False):
     goal = goal.strip()
     j.require(goal and len(goal.encode()) <= 24000, "TASK_EMPTY_OR_TOO_LONG")
     auth = auth or os.environ.get("CODEXIA_AUTH_FILE")
@@ -60,14 +59,14 @@ def start(goal, auth=None, *, after=None):
             saved(previous)
             old=u.read_sealed(previous/"task.json")
             j.require(old["settings"]==settings,"TASK_AUTH_PATH_CHANGED")
-            row=u.read_sealed(previous/"result.json")
+            row=u.read_sealed(previous/(result_stem(previous)+".json"))
             turn=previous/f"turn-{row['turns']}"
             receipt=cp._read_turn_receipt(turn,u.read_sealed(turn/"intent.json"),accept)
             j.require(receipt["sha256"]==row["receipt"],"TASK_PARENT_CHANGED")
             parent=dict(task_id=after,anchor=receipt["anchor"],sha256=receipt["sha256"])
     root = home()/uuid4().hex[:16]
     root.mkdir(mode=0o700)
-    rt.write_new(root/"task.json", u.seal(dict(schema=1,task_id=root.name,
+    rt.write_new(root/"task.json", u.seal(dict(schema=2,task_id=root.name,review=review,
                                               goal=goal,settings=settings,parent=parent)))
     return root
 
@@ -103,8 +102,8 @@ def request(job,number,prior):
     return prompt,u.seal(body)
 
 
-def write_result(root,text):
-    path=root/"result.md"
+def write_result(root,text,name="result.md"):
+    path=root/name
     if cp._exists(path):
         j.require(not path.is_symlink() and path.read_bytes()==text.encode(),"TASK_RESULT_EDITED")
         return
@@ -116,62 +115,29 @@ def write_result(root,text):
     os.replace(tmp,path)
 
 
-def drive(root,*,recover=None):
-    with rt.owner(root):
-        job=u.read_sealed(root/"task.json")
-        j.require(job["task_id"]==root.name and job["schema"]==1,"TASK_CHANGED")
-        prior=job.get("parent")
-        for n in range(1,MAX_TURNS+1):
-            path=cp._folder(root/f"turn-{n}")
-            prompt,intent=request(job,n,prior)
-            if not cp._exists(path/"intent.json"):
-                j.require(not recover,"TASK_NO_PENDING_DISPATCH")
-                rt.write_new(path/"intent.json",intent)
-            j.require(u.read_sealed(path/"intent.json")==intent,"TASK_TURN_CHANGED")
-            if cp._exists(path/"receipt.json"):
-                receipt=cp._read_turn_receipt(path,intent,accept)
-            else:
-                claimed=cp._exists(path/"claimed.json")
-                unknown=claimed and not cp._exists(path/"observed.json")
-                j.require(not unknown or cp._exists(path/"dispatch.json"),"TASK_DISPATCH_NOT_RECORDED")
-                cid=prior["anchor"]["conversation_id"] if prior else recover
-                j.require(not unknown or cid,"TASK_UNKNOWN_USE_RECOVER_CHAT")
-                j.require(not recover or (unknown and recover==cid),"TASK_WRONG_RECOVERY")
-                u.check_settings(job["settings"])
-                factory,canonical=transport()
-                print(f"Ход {n}/{MAX_TURNS} · "+("проверяю ответ" if claimed else "работаю"),flush=True)
-                try:
-                    if unknown:
-                        receipt=watch.recover(path,intent,job["settings"],prompt,cid,
-                                              factory,canonical,accept)
-                        recover=None
-                    else:
-                        receipt=cp._fresh_turn(path,intent,job["settings"],prompt,accept,
-                                                client_for=factory,canonical=canonical)
-                except Exception:
-                    if cp._exists(path/"claimed.json") and not cp._exists(path/"dispatch.json"):
-                        raise j.Blocked("TASK_DISPATCH_NOT_RECORDED") from None
-                    if cp._exists(path/"claimed.json") and not cp._exists(path/"receipt.json"):
-                        raise j.Blocked("TASK_REPLY_UNCONFIRMED_NO_RESEND") from None
-                    raise
-            status,text=parse(receipt["text"])
-            if status!="INCOMPLETE" or n==MAX_TURNS or (n>1 and prior["text"]==receipt["text"]):
-                j.require(not recover,"TASK_NO_PENDING_DISPATCH")
-                write_result(root,text)
-                result=u.seal(dict(task=job["sha256"],status=status,turns=n,
-                                   receipt=receipt["sha256"],digest=j.sha(text)))
-                if cp._exists(root/"result.json"):
-                    j.require(u.read_sealed(root/"result.json")==result,"TASK_RESULT_CHANGED")
-                else:
-                    rt.write_new(root/"result.json",result)
-                return status,text
-            prior=receipt
+def drive(root,**options):
+    from . import continuous
+    return continuous.drive(root,**options)
+
+
+def result_stem(root):
+    return "final" if cp._exists(root/"final.json") else "result"
+
+
+def history(root):
+    for path in sorted(root.glob("*/notes.md"),key=lambda p: (
+            int(p.parent.name.split("-")[-1]),p.parent.name.startswith("review-"))):
+        folder=cp.r.safe_path(path.parent)
+        intent=u.read_sealed(folder/"intent.json")
+        receipt=cp._read_turn_receipt(folder,intent,accept)
+        print(folder.name,display(receipt["text"]),sep="\n")
 
 
 def saved(root):
     job=u.read_sealed(root/"task.json")
-    row=u.read_sealed(root/"result.json")
-    path=root/"result.md"
+    stem=result_stem(root)
+    row=u.read_sealed(root/(stem+".json"))
+    path=root/(stem+".md")
     j.require(not path.is_symlink() and row["task"]==job["sha256"]
               and job["task_id"]==root.name,"TASK_CHANGED")
     data=path.read_bytes().decode()
@@ -247,6 +213,9 @@ def add_commands(sub):
     previous.add_argument("--resume",metavar="ID",help="Recover an interrupted task")
     previous.add_argument("--after",metavar="ID",help="Continue the latest answer with a new instruction")
     ask.add_argument("--recover-chat",metavar="UUID")
+    ask.add_argument("--max-turns",type=int,help="Optional fresh worker + controller calls this run")
+    ask.add_argument("--review",action="store_true",help="Require controller review even for short answers")
+    sub.add_parser("history",help="Show verified worker and reviewer notes").add_argument("task_id")
     sub.add_parser("tasks",help="List local tasks")
     for name,help_text in (("show","Read a local task result"),
                            ("publish","Preview and archive a result in a new GitHub workspace branch")):
@@ -256,6 +225,9 @@ def add_commands(sub):
 def run(args):
     root=None
     try:
+        if args.command=="history":
+            history(locate(args.task_id))
+            return 0
         if args.command=="tasks":
             for item in sorted(home().iterdir(),key=lambda x:x.stat().st_mtime,reverse=True):
                 if not re.fullmatch("[0-9a-f]{16}",item.name) or item.is_symlink():continue
@@ -273,6 +245,7 @@ def run(args):
             root=locate(args.task_id)
             state,body=saved(root)
         else:
+            j.require(args.max_turns is None or args.max_turns>0,"TASK_BUDGET_MUST_BE_POSITIVE")
             if args.resume:
                 j.require(args.goal is None and args.auth_file is None,"RESUME_USES_ORIGINAL_TASK")
                 root=locate(args.resume)
@@ -281,11 +254,14 @@ def run(args):
                 if args.goal is None:
                     print("Codexia · задача отправляется в ChatGPT · результат сохраняется локально")
                     args.goal=input("Что сделать? ")
-                root=start(args.goal,args.auth_file,after=args.after)
+                root=start(args.goal,args.auth_file,after=args.after,review=args.review)
             print("ID",root.name,flush=True)
-            state,body=drive(root,recover=args.recover_chat)
+            state,body=drive(root,recover=args.recover_chat,max_turns=args.max_turns,review=args.review)
         print(display(body))
-        print(state,"·",root/"result.md")
+        if state=="PAUSED":
+            print("PAUSED · Продолжить: codexia ask --resume",root.name)
+            return 0
+        print(state,"·",root/(result_stem(root)+".md"))
         if state=="DONE":
             print("Архивировать в GitHub: codexia publish",root.name)
         else:
@@ -293,6 +269,7 @@ def run(args):
         return 0 if state=="DONE" or args.command=="show" else 1
     except (KeyboardInterrupt,EOFError):
         print("\nОстановлено.",file=sys.stderr)
+        if root:print("Продолжить: codexia ask --resume",root.name,file=sys.stderr)
         return 130
     except Exception as exc:
         code=str(exc) if isinstance(exc,(j.Blocked,rt.DriverStop)) else type(exc).__name__

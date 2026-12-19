@@ -734,7 +734,7 @@ def _work_command(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args((sys.argv[1:] if argv is None else argv) or ["ask"])
-    if args.command in ("ask", "show", "tasks", "publish"):
+    if args.command in ("ask", "show", "tasks", "history", "publish"):
         from codexia_manual_agent.standalone_host import tasks
         return tasks.run(args)
     if args.command == "runtime":
