@@ -1060,8 +1060,8 @@ def test_task_without_repo_cli_and_offline_read(tmp_path,monkeypatch,capsys):
     assert len(chat.sends)==1
 
 
-@pytest.mark.parametrize("marker,count",[("INCOMPLETE",3),("BLOCKED",1),("DONE",1),("UNKNOWN",1)])
-def test_task_followup_budget(tmp_path,monkeypatch,marker,count):
+@pytest.mark.parametrize("marker,count",[("INCOMPLETE",2),("BLOCKED",1),("DONE",1),("UNKNOWN",1)])
+def test_task_number_only_repetition_and_terminal_markers(tmp_path,monkeypatch,marker,count):
     task,chat=_task_env(tmp_path,monkeypatch)
     chat.response_text=lambda p:f"Report {len(chat.sends)}\nCODEXIA_TASK: {marker}"
     root=task.start("Investigate options")
@@ -1143,4 +1143,94 @@ def test_task_archive_rejects_unreviewable_controls(tmp_path,monkeypatch):
     task.drive(root)
     monkeypatch.setattr(task,"api",lambda *a,**kw:pytest.fail("no external calls"))
     with pytest.raises(j.Blocked,match="TASK_UNSAFE_PREVIEW"):
+        task.publish(root)
+
+
+def test_continuous_progress_past_three_turns_and_pause(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Verified pantry kilograms and unit conversions",
+                  "Compared quote expiration against market timestamps",
+                  "Inspected draft pull requests for planning overlap",
+                  "Found stale version conflict in database transaction"])
+    def answer(prompt):
+        if prompt.startswith("CODEXIA_CONTROLLER"):
+            return "All checks supported.\nCODEXIA_DECISION: ACCEPT"
+        return next(replies)+"\nCODEXIA_TASK: INCOMPLETE" if len(chat.sends)<5 else "Final plan\nCODEXIA_TASK: DONE"
+    chat.response_text=answer
+    root=task.start("Investigate options")
+    assert task.drive(root,max_turns=2)[0]=="PAUSED"
+    assert len(chat.sends)==2 and not (root/"result.json").exists()
+    assert task.drive(root)==("DONE","Final plan\n")
+    assert len(chat.sends)==6
+    assert len({cid for cid,_ in chat.sends[:5]})==1
+    assert chat.sends[-1][0]!=chat.sends[0][0]
+    assert (root/"turn-4"/"notes.md").read_text().startswith("Found stale")
+    task.drive(root)
+    assert len(chat.sends)==6
+
+
+def test_continuous_independent_review_revises_same_worker(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Initial draft\nCODEXIA_TASK: DONE",
+                  "Check pantry cost evidence\nCODEXIA_DECISION: REVISE",
+                  "Revision with costs\nCODEXIA_TASK: DONE",
+                  "Verified\nCODEXIA_DECISION: ACCEPT"])
+    chat.response_text=lambda prompt:next(replies)
+    root=task.start("Review pantry",review=True)
+    assert task.drive(root,max_turns=2)[0]=="PAUSED"
+    assert task.drive(root)[0]=="DONE"
+    a,b,c,d=chat.sends
+    assert a[0]==c[0]!=b[0]==d[0] and "Check pantry cost evidence" in c[1]
+    assert task.saved(root)==("DONE","Revision with costs\n")
+
+
+def test_continuous_old_incomplete_preserved(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import chat_provisioning as cp
+    root=task.start("Old HSP")
+    job=task.u.read_sealed(root/"task.json")
+    old=task.u.seal({**{k:job[k] for k in ("task_id","goal","settings","parent")},"schema":1})
+    (root/"task.json").unlink()
+    task.rt.write_new(root/"task.json",old)
+    prior=None
+    chat.response_text=lambda p:"Prior report "+str(len(chat.sends))+"\nCODEXIA_TASK: INCOMPLETE"
+    for n in range(1,4):
+        prompt,intent=task.request(old,n,prior)
+        turn=cp._folder(root/f"turn-{n}")
+        task.rt.write_new(turn/"intent.json",intent)
+        prior=cp._fresh_turn(turn,intent,old["settings"],prompt,task.accept,
+                             client_for=lambda *a,**k:chat,canonical=chat.canonical)
+    text="Prior report 3\n"
+    task.write_result(root,text)
+    task.rt.write_new(root/"result.json",task.u.seal(dict(task=old["sha256"],status="INCOMPLETE",
+        turns=3,receipt=prior["sha256"],digest=task.j.sha(text))))
+    chat.response_text=lambda p: ("OK\nCODEXIA_DECISION: ACCEPT" if p.startswith("CODEXIA_CONTROLLER")
+                                  else "Final HSP\nCODEXIA_TASK: DONE")
+    assert task.drive(root)[0]=="DONE"
+    assert len(chat.sends)==5 and chat.sends[3][0]==chat.sends[0][0]
+    assert (root/"result.md").read_text()==text
+    assert task.saved(root)==("DONE","Final HSP\n")
+    task.drive(root)
+    assert len(chat.sends)==5
+
+
+def test_continuous_no_replay_when_followup_lost(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    def answer(prompt):
+        if len(chat.sends)==1:return "Evidence gathered\nCODEXIA_TASK: INCOMPLETE"
+        chat.mode="lost"
+        return "Finished report\nCODEXIA_TASK: DONE"
+    chat.response_text=answer
+    root=task.start("Analyze")
+    with pytest.raises(j.Blocked):task.drive(root)
+    chat.mode="normal"
+    assert task.drive(root)[0]=="DONE" and len(chat.sends)==2
+
+
+def test_continuous_review_cannot_accept_unfinished_or_publish(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    chat.response_text=lambda p:"Invalid review" if p.startswith("CODEXIA_CONTROLLER") else "Draft\nCODEXIA_TASK: DONE"
+    root=task.start("Analyze",review=True)
+    assert task.drive(root)[0]=="REVIEW"
+    with pytest.raises(j.Blocked,match="TASK_NOT_READY"):
         task.publish(root)
