@@ -13,7 +13,14 @@ With the web extra installed and your own CWA session configured, run
 A persistent Controller chat receives the goal first. It can answer directly,
 delegate to a separate persistent Worker and manage follow-up work.
 Neither a checkout nor GitHub Actions is required. Local files are not attached.
-Both prompts include the GitHub app mention. Availability depends on the
+Every new Controller and Worker prompt includes GitHub and UI/UX Pro Max 2.0
+mentions. The Controller keeps the goal and chooses one testable outcome per
+assignment. The Worker receives the assignment, SCOPE and CHECK without the
+full goal payload. Missing fields trigger one Controller correction before
+REVIEW. A handoff in a Worker reply signals the Controller to narrow the next
+assignment. Scope is expressed in prompts, not enforced by GitHub permissions.
+Use history to inspect the delegated scope and evidence. Existing jobs keep
+their original prompt format on resume. Availability depends on the
 session. Verify actual changes on GitHub. Never submit credentials.
 
 ```powershell

@@ -75,6 +75,7 @@ def start(goal, auth=None, *, after=None, review=False):
     root = home()/uuid4().hex[:16]
     root.mkdir(mode=0o700)
     rt.write_new(root/"task.json", u.seal(dict(schema=TASK_SCHEMA,task_id=root.name,review=review,
+                                              delegation="focused-v1",
                                               context=context,worker_parent=worker_parent,
                                               goal=goal,settings=settings,parent=parent)))
     return root

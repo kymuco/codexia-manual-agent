@@ -1295,12 +1295,12 @@ def test_controller_lost_receipt_requires_its_own_chat(tmp_path,monkeypatch):
 def test_controller_owns_cli_and_both_chats_across_resume_and_after(tmp_path,monkeypatch,capsys):
     from codexia_manual_agent.cli import main
     task,chat=_task_env(tmp_path,monkeypatch)
-    replies=iter(["Inspect and implement\nCODEXIA_ACTION: DELEGATE",
+    replies=iter(["Inspect and implement\nSCOPE: kymuco/demo feature branch only\nCHECK: provide SHA\nCODEXIA_ACTION: DELEGATE",
                   "Commit abc awaiting CI",
-                  "Check run for abc\nCODEXIA_ACTION: DELEGATE",
+                  "Check run for abc\nSCOPE: kymuco/demo read only\nCHECK: provide SHA\nCODEXIA_ACTION: DELEGATE",
                   "CI passed for abc",
                   "Delivered abc\nCODEXIA_ACTION: DONE",
-                  "Inspect follow-up\nCODEXIA_ACTION: DELEGATE",
+                  "Inspect follow-up\nSCOPE: kymuco/demo read only\nCHECK: provide SHA\nCODEXIA_ACTION: DELEGATE",
                   "Follow-up report",
                   "CODEXIA_ACTION: ACCEPT"])
     chat.response_text=lambda p:next(replies)
@@ -1345,7 +1345,7 @@ def test_managed_first_decision(tmp_path,monkeypatch,reply,state):
 
 def test_worker_cannot_route_or_repeat_writes(tmp_path,monkeypatch):
     task,chat=_task_env(tmp_path,monkeypatch)
-    chat.response_text=lambda p: ("Implement fix\nCODEXIA_ACTION: DELEGATE" if "Codexia Controller" in p
+    chat.response_text=lambda p: ("Implement fix\nSCOPE: kymuco/demo feature branch only\nCHECK: provide SHA\nCODEXIA_ACTION: DELEGATE" if "Codexia Controller" in p
                                   else "Untrusted\nCODEXIA_ACTION: DONE")
     root=task.start("Fix bug")
     assert task.drive(root,max_turns=5)[0]=="STALLED"
@@ -1354,7 +1354,7 @@ def test_worker_cannot_route_or_repeat_writes(tmp_path,monkeypatch):
 
 def test_managed_lost_worker_recovery(tmp_path,monkeypatch):
     task,chat=_task_env(tmp_path,monkeypatch)
-    replies=iter(["Read PR\nCODEXIA_ACTION: DELEGATE","Evidence","OK\nCODEXIA_ACTION: DONE"])
+    replies=iter(["Read PR\nSCOPE: kymuco/demo read only\nCHECK: provide SHA\nCODEXIA_ACTION: DELEGATE","Evidence","OK\nCODEXIA_ACTION: DONE"])
     chat.response_text=lambda p:next(replies)
     root=task.start("Review")
     assert task.drive(root,max_turns=1)[0]=="PAUSED"
@@ -1376,3 +1376,58 @@ def test_legacy_followup_is_new_managed_task(tmp_path,monkeypatch):
     root=task.start("Refine",after=old.name)
     assert task.drive(root)[0]=="DONE"
     assert "Prior analysis" in chat.sends[1][1] and chat.sends[0][0]!=chat.sends[1][0]
+
+
+def test_focused_assignment_and_handoff(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Check existing form\nSCOPE: read only\nCHECK: list existing states\nCODEXIA_ACTION: DELEGATE",
+                  "GenUI.triggerAgenticHandoff('complex_task')",
+                  "Check empty state\nSCOPE: read only\nCHECK: show component path\nCODEXIA_ACTION: DELEGATE",
+                  "Empty.jsx","Complete\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Full product mission")
+    assert task.drive(root)==("DONE","Complete\n")
+    assert len(chat.sends)==5
+    for i,(_,p) in enumerate(chat.sends):
+        assert p.splitlines()[:2]==[
+            "[$github](app://connector_76869538009648d5b282a4bb21c3d157)",
+            "[$ui-ux-pro-max-2-0](app://plugins_6b1fc79d5b708191ae1b73cf68aa199a)"]
+        assert ("Full product mission" in p)==(i%2==0)
+    assert "handoff_observed" in chat.sends[2][1]
+    assert "Check empty state\nSCOPE: read only\nCHECK: show component path" in chat.sends[3][1]
+
+
+def test_repair_is_controller_only_and_resumable(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Do everything\nCODEXIA_ACTION: DELEGATE",
+                  "Read docs\nSCOPE: read only\nCHECK: cite path\nCODEXIA_ACTION: DELEGATE",
+                  "README.md","CODEXIA_ACTION: ACCEPT"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Research")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    assert task.drive(root)[0]=="DONE"
+    a,b,c,d=chat.sends
+    assert a[0]==b[0]==d[0]!=c[0] and "routing_feedback" in b[1]
+    assert "Do everything" not in c[1]
+
+
+def test_invalid_delegation_never_reaches_worker(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    chat.response_text=lambda p:"Implement\nSCOPE: \nCHECK: SHA\nCODEXIA_ACTION: DELEGATE"
+    root=task.start("Analyze")
+    assert task.drive(root)[0]=="REVIEW"
+    assert len(chat.sends)==2 and chat.sends[0][0]==chat.sends[1][0]
+
+
+def test_original_managed_resume_preserves_old_prompts(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    root=task.start("Original")
+    job=task.u.read_sealed(root/"task.json")
+    del job["delegation"],job["sha256"]
+    (root/"task.json").unlink()
+    task.rt.write_new(root/"task.json",task.u.seal(job))
+    replies=iter(["Read docs\nCODEXIA_ACTION: DELEGATE","README.md","CODEXIA_ACTION: ACCEPT"])
+    chat.response_text=lambda p:next(replies)
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    assert task.drive(root)[0]=="DONE"
+    assert all("ui-ux-pro-max" not in p and "Original" in p for _,p in chat.sends)

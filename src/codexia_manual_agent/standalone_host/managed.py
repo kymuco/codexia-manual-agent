@@ -1,5 +1,6 @@
 """Controller-owned personal tasks. One durable turn per native message."""
 from itertools import count
+from . import focused
 
 from . import chat_provisioning as cp, cwa_transport as u, local_storage as rt
 from . import continuous as loop, program_authority as j, tasks as t
@@ -88,10 +89,16 @@ def run(root, job, recover, max_turns, review):
     delegates = set()
     answer = ""
     role = "controller"
+    repair = False
+    focused_mode = job.get("delegation") == "focused-v1"
     for n in count(1):
         parent = parents[role]
-        prompt = message(job, role, incoming)
+        if focused_mode:
+            prompt = focused.message(job, role, incoming, GITHUB, route, j.canonical, repair)
+        else:
+            prompt = message(job, role, incoming)
         intent = loop.bind(job, n, role, prompt, parent, incoming and incoming["sha256"])
+        retried, repair = repair, False
         path = loop.checkpoint(root, n)
         fresh = not cp._exists(path/"receipt.json")
         receipt = session.turn(path, prompt, intent, parent, f"{n} · {role.title()}")
@@ -108,6 +115,13 @@ def run(root, job, recover, max_turns, review):
             print("Worker ·", t.display(answer[:240]), flush=True)
         if role == "controller":
             action, answer = route(answer)
+            if focused_mode and action == "DELEGATE" and not focused.valid(answer):
+                if not retried:
+                    repair = True
+                    if fresh:
+                        print("Controller · уточняю границы и критерий проверки", flush=True)
+                    continue
+                action = "REVIEW"
             if action == "ACCEPT":
                 if incoming:
                     action, answer = "DONE", incoming["text"]
