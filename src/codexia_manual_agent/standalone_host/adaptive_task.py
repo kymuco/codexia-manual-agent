@@ -3,7 +3,7 @@ from itertools import count
 
 from . import adaptive_prompt as prompts, chat_provisioning as cp, cwa_transport as u
 from . import continuous as loop, program_authority as j, local_storage as rt, tasks as t
-from . import ci_observation as ci, native_activity
+from . import ci_observation as ci, native_activity, task_recovery
 
 
 def route(text):
@@ -19,9 +19,9 @@ def reference(receipt):
     return {k: receipt[k] for k in ("anchor", "sha256")} if receipt else None
 
 
-def run(root, job, recover, max_turns, review):
+def run(root, job, recover, max_turns, review, *, retry_unseen=False):
     if cp._exists(root/"result.json"):
-        j.require(not recover, "TASK_NO_PENDING_DISPATCH")
+        j.require(not recover and not retry_unseen, "TASK_NO_PENDING_DISPATCH")
         return t.saved(root)
     j.require(not review or job["review"], "TASK_SUPERVISION_CHANGED")
     session = loop.Session(job, max_turns, recover)
@@ -38,9 +38,34 @@ def run(root, job, recover, max_turns, review):
         del intent["sha256"]
         intent = u.seal(dict(intent,observe_native_activity=True))
         repaired, feedback = bool(feedback), None
-        path = loop.checkpoint(root, n)
+        base = loop.checkpoint(root, n)
+        original_intent, original_prompt = intent, prompt
+        path, excluded = task_recovery.selected(base,intent)
+        if excluded:
+            path=cp._folder(path)
+            prompt,intent=task_recovery.retry_request(prompt,intent)
         fresh = not cp._exists(path/"receipt.json")
-        receipt = session.turn(path, prompt, intent, parent, f"{n} · {role.title()}")
+        allow_retry = fresh and retry_unseen
+        if allow_retry:
+            # The flag authorizes only the first interrupted turn encountered
+            # by this invocation, never a later failure during new work.
+            retry_unseen=False
+            j.require(excluded is None and parent is not None
+                      and cp._exists(path/"claimed.json") and cp._exists(path/"dispatch.json")
+                      and not cp._exists(path/"observed.json"),"TASK_RETRY_REQUIRES_UNSEEN_DISPATCH")
+        try:
+            receipt = session.turn(path,prompt,intent,parent,f"{n} · {role.title()}",
+                                   excluded_user=excluded)
+        except j.Blocked as exc:
+            if not allow_retry or str(exc)!="PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE":
+                raise
+            task_recovery.approve_retry(base,original_intent)
+            path,excluded=task_recovery.selected(base,original_intent)
+            path=cp._folder(path)
+            prompt,intent=task_recovery.retry_request(original_prompt,original_intent)
+            print("Recovery · original dispatch preserved; one operator-authorized new attempt",flush=True)
+            receipt=session.turn(path,prompt,intent,parent,f"{n} · {role.title()} · retry",
+                                 excluded_user=excluded)
         if receipt is None:
             return "PAUSED", answer
         cid = receipt["anchor"]["conversation_id"]

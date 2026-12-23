@@ -74,7 +74,7 @@ class Session:
     remaining: int | None
     recover: str | None
 
-    def turn(self,path,prompt,intent,parent,label):
+    def turn(self,path,prompt,intent,parent,label,*,excluded_user=None):
         existing=cp._exists(path/"intent.json")
         if existing:
             j.require(u.read_sealed(path/"intent.json")==intent,"TASK_TURN_CHANGED")
@@ -109,9 +109,12 @@ class Session:
                 self.remaining-=1
             def send():
                 return cp._fresh_turn(path,intent,settings,prompt,t.accept,
-                                      client_for=factory,canonical=canonical)
+                                      client_for=factory,canonical=canonical,
+                                      **({"excluded_user":excluded_user} if excluded_user else {}))
             return task_recovery.fresh(path,send,read_only=claimed) if adaptive else send()
         except Exception as exc:
+            if isinstance(exc,j.Blocked) and str(exc)=="TASK_SUPERSEDED_DISPATCH_VISIBLE":
+                raise
             if cp._exists(path/"claimed.json") and not cp._exists(path/"dispatch.json"):
                 raise j.Blocked("TASK_DISPATCH_NOT_RECORDED") from None
             if (not claimed and cid and cp._exists(path/"dispatch.json")
@@ -147,14 +150,16 @@ def checkpoint(root,number,review=False):
     return cp._folder(root/(("review-" if review else "turn-")+str(number)))
 
 
-def drive(root,*,recover=None,max_turns=None,review=False):
+def drive(root,*,recover=None,max_turns=None,review=False,retry_unseen=False):
     j.require(max_turns is None or max_turns>0,"TASK_BUDGET_MUST_BE_POSITIVE")
     with rt.owner(root):
         job=u.read_sealed(root/"task.json")
         j.require(job["task_id"]==root.name and job["schema"] in (1,2,3),"TASK_CHANGED")
+        j.require(not retry_unseen or (job["schema"]==3 and job.get("delegation")=="adaptive-v2"
+                                      and recover is None),"TASK_RETRY_REQUIRES_ADAPTIVE_RESUME")
         if job["schema"] == 3:
             from . import managed
-            return managed.run(root, job, recover, max_turns, review)
+            return managed.run(root, job, recover, max_turns, review,retry_unseen=retry_unseen)
         legacy=None
         if cp._exists(root/"result.json"):
             state,text=t.saved(root)

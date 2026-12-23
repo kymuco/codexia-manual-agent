@@ -99,10 +99,20 @@ def _check_edge(intent,dispatch):
                   and dispatch["parent_message_id"]==parent["parent_message_id"],"COGNITION_DISPATCH_EDGE")
 
 
-def _current_parent(client,canonical,parent):
+def _current_parent(client,canonical,parent,*,excluded_user=None):
     payload=client._get_conversation_payload(parent["conversation_id"])
     anchor,_=u.latest_from_payload(payload,parent["conversation_id"],canonical)
     j.require(anchor==parent,"COGNITION_PARENT_CHANGED")
+    if excluded_user is not None:
+        identity(excluded_user)
+        nodes=payload.get("mapping")
+        j.require(type(nodes) is dict,"PROJECT_RECOVERY_INVALID_HISTORY")
+        for node in nodes.values():
+            j.require(type(node) is dict,"PROJECT_RECOVERY_INVALID_HISTORY")
+            message=node.get("message")
+            if message is not None:
+                j.require(type(message) is dict,"PROJECT_RECOVERY_INVALID_HISTORY")
+                j.require(message.get("id")!=excluded_user,"TASK_SUPERSEDED_DISPATCH_VISIBLE")
 
 
 def _read_observed(path, intent, dispatch):
@@ -230,10 +240,12 @@ def bootstrap(root, lane, *, client_for=None, canonical=None):
                        client_for=client_for,canonical=canonical)
 
 
-def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=None,media=None):
+def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=None,media=None,excluded_user=None):
     """Durable preparation turn, optionally continuing an exact saved parent."""
     j.require(intent.get("prompt_sha256")==j.sha(prompt),"BOOTSTRAP_PROMPT_CHANGED")
     parent=intent.get("continuation")
+    j.require(excluded_user is None or parent is not None,"TASK_RETRY_REQUIRES_PARENT")
+    guard={"excluded_user":excluded_user} if excluded_user is not None else {}
     expected=nm.manifest(media) if media is not None else None
     j.require(expected==intent.get("media_manifest"),"MEDIA_INTENT_CHANGED")
     with rt.owner(path):
@@ -256,11 +268,13 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
         # Ordinary native development uses a full natural turn, not the JSON preparation profile.
         native = intent.get("native_chat") is True
         client = client_for(settings,timeout=600 if native else 120)
-        if parent is not None:_current_parent(client,canonical,parent)
+        if parent is not None:_current_parent(client,canonical,parent,**guard)
         rt.write_new(path/"claimed.json",u.seal(dict(intent_sha256=intent["sha256"])))
         prepared = False
         def on_dispatch(value):
             value = _dispatch(value)
+            j.require(excluded_user is None or value["user_message_id"]!=excluded_user,
+                      "TASK_RETRY_USER_ID_REUSED")
             _check_edge(intent,value)
             rt.write_new(path/"dispatch.json",u.seal(dict(intent_sha256=intent["sha256"],identity=value)))
         def on_event(event):
@@ -273,7 +287,7 @@ def _fresh_turn(path,intent,settings,prompt,accept,*,client_for=None,canonical=N
                     refs=nm.prepared(event,dispatch,prompt,expected)
                     rt.write_new(path/"media-prepared.json",u.seal(dict(intent_sha256=intent["sha256"],
                                  dispatch_sha256=u.read_sealed(path/"dispatch.json")["sha256"],refs=refs)))
-                if parent is not None:_current_parent(client,canonical,parent)
+                if parent is not None:_current_parent(client,canonical,parent,**guard)
                 prepared = True
         conversation=None if parent is None else {k:parent[k] for k in ("conversation_id","parent_message_id")}
         response = client.send(prompt,model="gpt-6-2",temporary=False,conversation=conversation,

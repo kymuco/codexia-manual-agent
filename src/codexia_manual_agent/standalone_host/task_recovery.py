@@ -96,3 +96,56 @@ def recover(path,intent,settings,prompt,cid,factory,canonical,accept):
                 raise read_failure(exc) from None
             print(f"Transport · read-only recovery retry in {delay}s",flush=True)
         time.sleep(delay)
+
+
+# The original turn is immutable. An operator may authorize at most one new
+# attempt after a fresh read found the exact dispatch absent. This is not proof
+# of non-delivery. The new attempt has its own intent, claim and user identity.
+RETRY_SUFFIX = ("\n\nOperator-approved recovery from the last verified conversation state. "
+                "A prior attempt was not found in the visible history; its effects are uncertain. "
+                "Before any external change, independently recheck the current authorized target "
+                "and existing effects. Do not repeat completed work or widen the human scope.")
+
+
+def _retry_record(path,intent):
+    j.require("continuation" in intent and u.read_sealed(path/"intent.json")==intent,
+              "TASK_RETRY_INTENT_CHANGED")
+    j.require(u.read_sealed(path/"claimed.json")==u.seal(dict(intent_sha256=intent["sha256"]))
+              and not cp._exists(path/"observed.json") and not cp._exists(path/"receipt.json"),
+              "TASK_RETRY_NOT_UNOBSERVED")
+    dispatch=cp._read_dispatch(path,intent)
+    diagnostics=sorted(path.glob("transport-*.json"),key=lambda p:int(p.stem.split("-")[-1]))
+    j.require(bool(diagnostics),"TASK_RETRY_MISSING_OBSERVATION")
+    observation=u.read_sealed(diagnostics[-1])
+    j.require(observation.get("reason")=="PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE"
+              and observation.get("claimed") is True and observation.get("dispatch") is True
+              and observation.get("observed") is False,"TASK_RETRY_MISSING_OBSERVATION")
+    return u.seal(dict(schema="codexia.unseen-retry.v1",intent=intent["sha256"],
+                       dispatch=u.read_sealed(path/"dispatch.json")["sha256"],
+                       observation=observation["sha256"],
+                       old_user_message_id=dispatch["user_message_id"],
+                       authorization="operator_retry_unseen"))
+
+
+def approve_retry(path,intent):
+    j.require(not cp._exists(path/"retry-authorized.json") and not cp._exists(path/"retry"),
+              "TASK_RETRY_ALREADY_AUTHORIZED")
+    rt.write_new(path/"retry-authorized.json",_retry_record(path,intent))
+
+
+def selected(path,intent=None):
+    marker=path/"retry-authorized.json"
+    if not cp._exists(marker):
+        j.require(not cp._exists(path/"retry"),"TASK_RETRY_NOT_AUTHORIZED")
+        return path,None
+    intent=u.read_sealed(path/"intent.json") if intent is None else intent
+    row=u.read_sealed(marker)
+    j.require(row==_retry_record(path,intent),"TASK_RETRY_AUTHORIZATION_CHANGED")
+    return path/"retry",row["old_user_message_id"]
+
+
+def retry_request(prompt,intent):
+    prompt+=RETRY_SUFFIX
+    body={k:v for k,v in intent.items() if k!="sha256"}
+    body["prompt_sha256"]=j.sha(prompt)
+    return prompt,u.seal(body)

@@ -64,6 +64,8 @@ def start(goal, auth=None, *, after=None, review=False):
             j.require(old["settings"]==settings,"TASK_AUTH_PATH_CHANGED")
             row=u.read_sealed(previous/(result_stem(previous)+".json"))
             turn=previous/f"turn-{row['turns']}"
+            from . import task_recovery
+            turn,_=task_recovery.selected(turn)
             receipt=cp._read_turn_receipt(turn,u.read_sealed(turn/"intent.json"),accept)
             j.require(receipt["sha256"]==row["receipt"],"TASK_PARENT_CHANGED")
             parent=dict(task_id=after,anchor=receipt["anchor"],sha256=receipt["sha256"])
@@ -139,42 +141,47 @@ def result_stem(root):
 
 
 def history(root):
+    from . import task_recovery, native_activity
     job=u.read_sealed(root/"task.json")
     j.require(job["task_id"]==root.name,"TASK_CHANGED")
     print("Цель ·",display(job["goal"]))
     shown=set()
-    for path in sorted(root.glob("*/notes.md"),key=lambda p: (
-            int(p.parent.name.split("-")[-1]),p.parent.name.startswith("review-"))):
-        folder=cp.r.safe_path(path.parent)
-        intent=u.read_sealed(folder/"intent.json")
-        receipt=cp._read_turn_receipt(folder,intent,accept)
-        cid=receipt["anchor"]["conversation_id"]
-        role=intent.get("role","worker").title()
-        if cid not in shown:
-            cp.identity(cid)
-            print(role,"· https://chatgpt.com/c/"+cid)
-            shown.add(cid)
-        print(folder.name,role)
-        print(display(receipt["text"]))
-        from . import native_activity
-        metadata=native_activity.read(folder,receipt)
-        if metadata is not None:
-            print("Native metadata ·",display(j.canonical(metadata)))
-        if cp._exists(folder/"ci-observation.json"):
-            result=u.read_sealed(folder/"ci-observation.json")
-            j.require(result["task"]==job["sha256"] and result["receipt"]==receipt["sha256"],"TASK_CI_OBSERVATION_CHANGED")
-            print("CI observation ·",display(j.canonical(result["result"])))
-        for diagnostic in sorted(folder.glob("transport-*.json")):
-            print("Transport ·",display(j.canonical(u.read_sealed(diagnostic))))
-
-
-    # Interrupted turns may have diagnostic records but no canonical notes yet.
-    for folder in sorted(root.glob("turn-*")):
-        if cp._exists(folder/"notes.md"):
+    folders=[]
+    for folder in sorted((p for p in root.iterdir() if re.fullmatch(r"(turn|review)-\d+",p.name)),
+                         key=lambda p:(int(p.name.split("-")[-1]),p.name.startswith("review-"))):
+        folder=cp.r.safe_path(folder)
+        folders.append((folder,folder.name,None))
+        if folder.name.startswith("turn-"):
+            active,excluded=task_recovery.selected(folder)
+            if excluded:
+                folders.append((active,folder.name+"/retry",folder/"retry-authorized.json"))
+    for folder,label,authorization in folders:
+        if authorization is not None:
+            print(label,"Recovery · operator-authorized replacement (original outcome unknown)")
+        if not cp._exists(folder):
             continue
         folder=cp.r.safe_path(folder)
+        if cp._exists(folder/"notes.md"):
+            intent=u.read_sealed(folder/"intent.json")
+            receipt=cp._read_turn_receipt(folder,intent,accept)
+            cid=receipt["anchor"]["conversation_id"]
+            role=intent.get("role","worker").title()
+            if cid not in shown:
+                cp.identity(cid)
+                print(role,"· https://chatgpt.com/c/"+cid)
+                shown.add(cid)
+            print(label,role)
+            print(display(receipt["text"]))
+            metadata=native_activity.read(folder,receipt)
+            if metadata is not None:
+                print("Native metadata ·",display(j.canonical(metadata)))
+            if cp._exists(folder/"ci-observation.json"):
+                result=u.read_sealed(folder/"ci-observation.json")
+                j.require(result["task"]==job["sha256"] and result["receipt"]==receipt["sha256"],
+                          "TASK_CI_OBSERVATION_CHANGED")
+                print("CI observation ·",display(j.canonical(result["result"])))
         for diagnostic in sorted(folder.glob("transport-*.json")):
-            print(folder.name,"Transport ·",display(j.canonical(u.read_sealed(diagnostic))))
+            print(label,"Transport ·",display(j.canonical(u.read_sealed(diagnostic))))
 
 
 def saved(root):
@@ -257,6 +264,9 @@ def add_commands(sub):
     previous.add_argument("--resume",metavar="ID",help="Recover an interrupted task")
     previous.add_argument("--after",metavar="ID",help="Continue the latest answer with a new instruction")
     ask.add_argument("--recover-chat",metavar="UUID")
+    ask.add_argument("--retry-unseen",action="store_true",
+                     help="After checking the original chat and effects, authorize one new attempt "
+                          "from the verified parent when the prior dispatch remains invisible")
     ask.add_argument("--max-turns",type=int,help="Optional fresh worker + controller calls this run")
     ask.add_argument("--review",action="store_true",help="Request independent evidence checks before delivery")
     sub.add_parser("history",help="Show verified worker and reviewer notes").add_argument("task_id")
@@ -290,6 +300,9 @@ def run(args):
             state,body=saved(root)
         else:
             j.require(args.max_turns is None or args.max_turns>0,"TASK_BUDGET_MUST_BE_POSITIVE")
+            retry_unseen=getattr(args,"retry_unseen",False)
+            j.require(not retry_unseen or (args.resume and not args.recover_chat),
+                      "TASK_RETRY_REQUIRES_ADAPTIVE_RESUME")
             if args.resume:
                 j.require(args.goal is None and args.auth_file is None,"RESUME_USES_ORIGINAL_TASK")
                 root=locate(args.resume)
@@ -300,7 +313,8 @@ def run(args):
                     args.goal=input("Что сделать? ")
                 root=start(args.goal,args.auth_file,after=args.after,review=args.review)
             print("ID",root.name,flush=True)
-            state,body=drive(root,recover=args.recover_chat,max_turns=args.max_turns,review=args.review)
+            state,body=drive(root,recover=args.recover_chat,max_turns=args.max_turns,review=args.review,
+                             retry_unseen=retry_unseen)
         print(display(body))
         if state=="PAUSED":
             print("PAUSED · Продолжить: codexia ask --resume",root.name)
@@ -330,6 +344,10 @@ def run(args):
                 "Чтение ограничено (401/403). Проверь доступ к исходному чату.",
             "PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE":
                 "Сообщение пока не найдено в исходном чате. Это не доказывает, что оно не отправлено.",
+            "TASK_SUPERSEDED_DISPATCH_VISIBLE":
+                "Исходное поручение появилось в истории. Новая отправка остановлена; проверь последствия.",
+            "TASK_RETRY_REQUIRES_UNSEEN_DISPATCH":
+                "Однократная новая попытка разрешена только для первого неподтверждённого поручения.",
             "PROJECT_RECOVERY_NOT_FINAL":
                 "Ответ на точное поручение ещё не подтверждён как завершённый.",
             "PROJECT_RECOVERY_BRANCH_CHANGED":

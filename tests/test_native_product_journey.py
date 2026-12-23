@@ -1743,3 +1743,121 @@ def test_adaptive_recovery_temporary_read_error_is_retried_only_by_read(tmp_path
     monkeypatch.setattr(chat,"_get_conversation_payload",transient)
     assert task.drive(root)[0]=="DONE"
     assert len(chat.sends)==2 and len(calls)==2 and delays==[wait]
+
+
+def _unseen_followup(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    class RequestError(Exception):
+        status_code=429
+        request_stage="conversation_fetch"
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    read=chat._get_conversation_payload
+    calls=[]
+    def interrupted(cid):
+        calls.append(cid)
+        if len(calls)>1:
+            raise RequestError("private")
+        return read(cid)
+    monkeypatch.setattr(chat,"_get_conversation_payload",interrupted)
+    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
+        task.drive(root)
+    monkeypatch.setattr(chat,"_get_conversation_payload",read)
+    assert len(chat.sends)==1
+    return task,chat,root,RequestError
+
+
+def test_operator_retry_unseen_preserves_original_and_continues_exact_task(tmp_path,monkeypatch,capsys):
+    from codexia_manual_agent.cli import main
+    task,chat,root,_=_unseen_followup(tmp_path,monkeypatch)
+    turn=root/"turn-2"
+    original={p.name:p.read_bytes() for p in turn.glob("*.json")}
+    with pytest.raises(j.Blocked,match="PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE"):
+        task.drive(root)
+    assert len(chat.sends)==1 and not (turn/"retry-authorized.json").exists()
+    assert main(["ask","--resume",root.name,"--retry-unseen"])==0
+    assert all((turn/name).read_bytes()==data for name,data in original.items())
+    assert not (turn/"receipt.json").exists()
+    retry=turn/"retry"
+    old=task.u.read_sealed(turn/"dispatch.json")["identity"]
+    new=task.u.read_sealed(retry/"dispatch.json")["identity"]
+    assert old["user_message_id"]!=new["user_message_id"]
+    assert old["conversation_id"]==new["conversation_id"] and old["parent_message_id"]==new["parent_message_id"]
+    assert len(chat.sends)==2
+    assert "Operator-approved recovery" in chat.sends[-1][1]
+    assert task.drive(root)[0]=="DONE" and len(chat.sends)==2
+    assert main(["history",root.name])==0
+    assert "turn-2/retry" in capsys.readouterr().out
+    following=task.start("Next",after=root.name)
+    assert task.u.read_sealed(following/"task.json")["parent"]["anchor"]==task.u.read_sealed(retry/"receipt.json")["anchor"]
+
+
+def test_operator_retry_never_replaces_a_late_visible_response(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    class RequestError(Exception):
+        status_code=429
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    send=chat.send
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise RequestError("private")
+    monkeypatch.setattr(chat,"send",lost)
+    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
+        task.drive(root)
+    assert task.drive(root,retry_unseen=True)[0]=="DONE"
+    assert len(chat.sends)==2 and not (root/"turn-2"/"retry-authorized.json").exists()
+
+
+def test_operator_retry_stops_if_original_dispatch_appears_before_send(tmp_path,monkeypatch):
+    task,chat,root,_=_unseen_followup(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    turn=root/"turn-2"
+    original=recovery.approve_retry
+    def appeared(path,intent):
+        original(path,intent)
+        old=task.u.read_sealed(path/"dispatch.json")["identity"]
+        payload=chat.payloads[chat.last]
+        uid=old["user_message_id"]
+        # A late user node on a non-current branch must still stop the retry.
+        payload["mapping"][uid]={"parent":payload["current_node"],
+                                "message":{"id":uid,"author":{"role":"user"},"content":{"parts":["late"]}}}
+    monkeypatch.setattr(recovery,"approve_retry",appeared)
+    with pytest.raises(j.Blocked,match="TASK_SUPERSEDED_DISPATCH_VISIBLE"):
+        task.drive(root,retry_unseen=True)
+    assert len(chat.sends)==1 and (turn/"retry-authorized.json").exists()
+    with pytest.raises(j.Blocked,match="TASK_SUPERSEDED_DISPATCH_VISIBLE"):
+        task.drive(root)
+    assert len(chat.sends)==1 and not (turn/"retry"/"claimed.json").exists()
+
+
+def test_operator_retry_lost_new_response_is_recovered_without_new_attempt(tmp_path,monkeypatch):
+    task,chat,root,RequestError=_unseen_followup(tmp_path,monkeypatch)
+    send=chat.send
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise RequestError("private")
+    monkeypatch.setattr(chat,"send",lost)
+    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
+        task.drive(root,retry_unseen=True)
+    assert len(chat.sends)==2
+    retry=root/"turn-2"/"retry"
+    assert (retry/"dispatch.json").exists() and not (retry/"receipt.json").exists()
+    with pytest.raises(j.Blocked,match="TASK_RETRY_REQUIRES_UNSEEN_DISPATCH"):
+        task.drive(root,retry_unseen=True)
+    assert len(chat.sends)==2
+    assert task.drive(root)[0]=="DONE" and len(chat.sends)==2
+
+
+def test_retry_unseen_on_new_task_does_not_send(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    root=task.start("Review")
+    with pytest.raises(j.Blocked,match="TASK_RETRY_REQUIRES_UNSEEN_DISPATCH"):
+        task.drive(root,retry_unseen=True)
+    assert not chat.sends
