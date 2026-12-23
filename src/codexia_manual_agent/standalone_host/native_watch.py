@@ -32,7 +32,51 @@ def guard_reads(client, progress):
     return client
 
 
-def recover(turn, intent, settings, prompt, cid, factory, canonical, accept):
+def _recovery_snapshot(data, intent, prompt, cid, uid):
+    """Classify the current branch without assuming a dispatch was sent."""
+    j.require(type(data) is dict and all(data.get(k) in (None,cid)
+              for k in ("conversation_id","id")), "PROJECT_RECOVERY_CHAT_CHANGED")
+    nodes, current = data.get("mapping"), data.get("current_node")
+    j.require(type(nodes) is dict and type(current) is str and current in nodes,
+              "PROJECT_RECOVERY_INVALID_HISTORY")
+    node = nodes[current]
+    j.require(type(node) is dict and type(node.get("message")) is dict,
+              "PROJECT_RECOVERY_INVALID_HISTORY")
+    msg = node["message"]
+    mid = msg["id"]
+    cp.identity(mid)
+    parent = intent.get("continuation")
+    if parent and mid == parent["parent_message_id"]:
+        # The old head being current does not establish non-delivery.
+        visible = any(type(n) is dict and type(n.get("message")) is dict
+                      and n["message"].get("id") == uid for n in nodes.values())
+        j.require(not visible,"PROJECT_RECOVERY_BRANCH_CHANGED")
+        raise j.Blocked("PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE")
+    seen = set()
+    while current is not None:
+        j.require(type(current) is str and current not in seen and current in nodes,
+                  "PROJECT_RECOVERY_INVALID_HISTORY")
+        seen.add(current)
+        node = nodes[current]
+        j.require(type(node) is dict,"PROJECT_RECOVERY_INVALID_HISTORY")
+        user = node.get("message") or {}
+        j.require(type(user) is dict,"PROJECT_RECOVERY_INVALID_HISTORY")
+        if user.get("author",{}).get("role") == "user":
+            j.require(user.get("id") == uid,"PROJECT_RECOVERY_BRANCH_CHANGED")
+            j.require(user.get("content",{}).get("parts") == [prompt],
+                      "BOOTSTRAP_PROMPT_CHANGED")
+            if parent:
+                previous = nodes.get(node.get("parent"))
+                j.require(type(previous) is dict and type(previous.get("message")) is dict
+                          and previous["message"].get("id") == parent["parent_message_id"]
+                          and previous["message"].get("author",{}).get("role") == "assistant",
+                          "PROJECT_RECOVERY_BRANCH_CHANGED")
+            return mid, msg
+        current = node.get("parent")
+    raise j.Blocked("PROJECT_RECOVERY_BRANCH_CHANGED")
+
+
+def recover(turn, intent, settings, prompt, cid, factory, canonical, accept, *, detailed=False):
     """Read one exact dispatched user turn. Do not search recent chats."""
     cp.identity(cid)
     if canonical is None:
@@ -49,12 +93,17 @@ def recover(turn, intent, settings, prompt, cid, factory, canonical, accept):
         except j.Blocked:
             raise
         except Exception:
+            if detailed:
+                raise
             raise j.Blocked("PROJECT_RECOVERY_READ_FAILED") from None
-        node = data["mapping"][data["current_node"]]
-        mid = node["message"]["id"]
-        cp.identity(mid)
         uid = dispatch["user_message_id"]
-        j.require(mid!=uid and node["message"]["author"]["role"]=="assistant",
+        if detailed:
+            mid, message = _recovery_snapshot(data,intent,prompt,cid,uid)
+        else:
+            message = data["mapping"][data["current_node"]]["message"]
+            mid = message["id"]
+            cp.identity(mid)
+        j.require(mid!=uid and message["author"]["role"]=="assistant",
                   "PROJECT_RECOVERY_NOT_FINAL")
         observed = u.seal(dict(intent_sha256=intent["sha256"], conversation_id=cid,
                                assistant_message_id=mid,user_message_id=uid))
@@ -63,7 +112,11 @@ def recover(turn, intent, settings, prompt, cid, factory, canonical, accept):
                                               observed,recovery_payload=data)
         except j.Blocked:
             raise
-        except Exception:
+        except Exception as exc:
+            if (detailed and type(exc).__name__ == "CanonicalTurnError"
+                    and getattr(exc,"reason",None) == "turn_not_completed_or_not_current"
+                    and message.get("end_turn") is not True):
+                raise j.Blocked("PROJECT_RECOVERY_NOT_FINAL") from None
             raise j.Blocked("PROJECT_RECOVERY_NOT_VERIFIED") from None
 
 

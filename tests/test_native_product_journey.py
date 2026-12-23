@@ -1613,3 +1613,133 @@ def test_native_activity_observes_only_canonical_turn_metadata(tmp_path,monkeypa
     assert activity.read(turn,row)["tool_role_messages"]==0
     assert "worker_native_metadata" in chat.sends[2][1]
     assert "zero does not establish zero tool calls" in chat.sends[2][1]
+
+
+def test_adaptive_recovery_keeps_rate_limit_and_missing_dispatch_distinct(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    class RequestError(Exception):
+        status_code=429
+        request_stage="conversation_fetch"
+    chat.response_text=lambda p:"Check evidence\nSCOPE: read only\nCHECK: cite source\nCODEXIA_ACTION: SELF"
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    read=chat._get_conversation_payload
+    calls=[]
+    def interrupted(cid):
+        calls.append(cid)
+        # The pre-send recheck fails after dispatch identity was recorded.
+        if len(calls)>1:
+            raise RequestError("private")
+        return read(cid)
+    monkeypatch.setattr(chat,"_get_conversation_payload",interrupted)
+    monkeypatch.setattr(recovery.time,"sleep",lambda _:pytest.fail("429 without delay"))
+    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
+        task.drive(root)
+    assert len(calls)==2 and len(chat.sends)==1
+    turn=root/"turn-2"
+    assert (turn/"dispatch.json").exists() and not (turn/"observed.json").exists()
+    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
+        task.drive(root)
+    assert len(calls)==3 and len(chat.sends)==1
+    log=turn/"transport-2.json"
+    assert task.u.read_sealed(log)["http_status"]==429 and "private" not in log.read_text()
+    monkeypatch.setattr(chat,"_get_conversation_payload",read)
+    with pytest.raises(j.Blocked,match="PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE"):
+        task.drive(root)
+    assert len(chat.sends)==1 and not (turn/"receipt.json").exists()
+    assert task.u.read_sealed(turn/"transport-3.json")["reason"]=="PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE"
+
+
+def test_adaptive_recovery_reads_pending_exact_user_then_finishes_without_send(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    class RequestError(Exception):
+        status_code=429
+        request_stage="conversation_fetch"
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: cite source\nCODEXIA_ACTION: SELF","Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    send=chat.send
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise RequestError("private")
+    monkeypatch.setattr(chat,"send",lost)
+    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
+        task.drive(root)
+    read=chat._get_conversation_payload
+    delays=[]
+    monkeypatch.setattr(recovery.time,"sleep",delays.append)
+    final=read(chat.last)
+    uid=final["mapping"][final["current_node"]]["parent"]
+    calls=[]
+    def delayed(cid):
+        calls.append(cid)
+        if len(calls)==1:
+            return dict(final,current_node=uid)
+        return read(cid)
+    monkeypatch.setattr(chat,"_get_conversation_payload",delayed)
+    assert task.drive(root)[0]=="DONE"
+    assert len(chat.sends)==2 and len(calls)==2 and delays==[2]
+
+
+def test_adaptive_recovery_does_not_poll_conflicting_active_branch(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    class RequestError(Exception):
+        status_code=429
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: cite source\nCODEXIA_ACTION: SELF","Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    send=chat.send
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise RequestError("private")
+    monkeypatch.setattr(chat,"send",lost)
+    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
+        task.drive(root)
+    payload=chat.payloads[chat.last]
+    user=payload["mapping"][payload["current_node"]]["parent"]
+    # The dispatch is present but is no longer on the active branch.
+    payload["current_node"]=payload["mapping"][user]["parent"]
+    monkeypatch.setattr(recovery.time,"sleep",lambda _:pytest.fail("conflict is not pending"))
+    with pytest.raises(j.Blocked,match="PROJECT_RECOVERY_BRANCH_CHANGED"):
+        task.drive(root)
+    assert len(chat.sends)==2 and not (root/"turn-2"/"receipt.json").exists()
+
+
+@pytest.mark.parametrize("status,wait",[(503,2),(429,17)])
+def test_adaptive_recovery_temporary_read_error_is_retried_only_by_read(tmp_path,monkeypatch,status,wait):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    class RequestError(Exception):
+        status_code=429
+        request_stage="conversation_fetch"
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: cite source\nCODEXIA_ACTION: SELF","Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    send=chat.send
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise RequestError("private")
+    monkeypatch.setattr(chat,"send",lost)
+    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
+        task.drive(root)
+    read=chat._get_conversation_payload
+    delays=[];calls=[]
+    monkeypatch.setattr(recovery.time,"sleep",delays.append)
+    def transient(cid):
+        calls.append(cid)
+        if len(calls)==1:
+            error=RequestError("private")
+            error.status_code=status
+            if status==429:
+                error.retry_after=wait
+            raise error
+        return read(cid)
+    monkeypatch.setattr(chat,"_get_conversation_payload",transient)
+    assert task.drive(root)[0]=="DONE"
+    assert len(chat.sends)==2 and len(calls)==2 and delays==[wait]

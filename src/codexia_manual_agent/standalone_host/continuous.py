@@ -110,14 +110,26 @@ class Session:
             def send():
                 return cp._fresh_turn(path,intent,settings,prompt,t.accept,
                                       client_for=factory,canonical=canonical)
-            return task_recovery.fresh(path,send) if adaptive else send()
-        except Exception:
+            return task_recovery.fresh(path,send,read_only=claimed) if adaptive else send()
+        except Exception as exc:
             if cp._exists(path/"claimed.json") and not cp._exists(path/"dispatch.json"):
                 raise j.Blocked("TASK_DISPATCH_NOT_RECORDED") from None
             if (not claimed and cid and cp._exists(path/"dispatch.json")
                     and not cp._exists(path/"observed.json")):
+                if adaptive and getattr(exc,"status_code",None)==429:
+                    # Do not make another request during an unknown cooldown.
+                    delay=task_recovery.retry_delay(exc,0)
+                    if delay is None:
+                        raise task_recovery.read_failure(exc) from None
+                    print(f"Transport · read-only recovery in {delay}s",flush=True)
+                    task_recovery.time.sleep(delay)
                 return recover_turn(path,intent,settings,prompt,cid,factory,canonical,t.accept)
             if cp._exists(path/"claimed.json") and not cp._exists(path/"receipt.json"):
+                if adaptive:
+                    if isinstance(exc,j.Blocked):
+                        raise
+                    if getattr(exc,"status_code",None) in (429,401,403):
+                        raise task_recovery.read_failure(exc) from None
                 raise j.Blocked("TASK_REPLY_UNCONFIRMED_NO_RESEND") from None
             raise
 

@@ -323,6 +323,21 @@ def run(args):
         if code=="TASK_DISPATCH_NOT_RECORDED":
             print("Нет записи отправки. Проверь чат вручную перед созданием новой задачи.",file=sys.stderr)
             return 1
+        hints = {
+            "TASK_RECOVERY_RATE_LIMITED_NO_RESEND":
+                "HTTP 429. Дождись восстановления доступа; не повторяй запросы подряд.",
+            "TASK_RECOVERY_AUTH_REQUIRED_NO_RESEND":
+                "Чтение ограничено (401/403). Проверь доступ к исходному чату.",
+            "PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE":
+                "Сообщение пока не найдено в исходном чате. Это не доказывает, что оно не отправлено.",
+            "PROJECT_RECOVERY_NOT_FINAL":
+                "Ответ на точное поручение ещё не подтверждён как завершённый.",
+            "PROJECT_RECOVERY_BRANCH_CHANGED":
+                "Текущая ветка чата не совпадает с поручением. Проверь исходную историю.",
+        }
+        if code in hints:
+            print(hints[code],file=sys.stderr)
+            print("Повторной отправки неопределённого поручения не будет.",file=sys.stderr)
         if root and args.command=="ask":
             print("Продолжить: codexia ask --resume",root.name,file=sys.stderr)
             if code=="TASK_UNKNOWN_USE_RECOVER_CHAT":
