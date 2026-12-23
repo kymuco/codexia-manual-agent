@@ -156,6 +156,10 @@ def history(root):
             shown.add(cid)
         print(folder.name,role)
         print(display(receipt["text"]))
+        from . import native_activity
+        metadata=native_activity.read(folder,receipt)
+        if metadata is not None:
+            print("Native metadata ·",display(j.canonical(metadata)))
         if cp._exists(folder/"ci-observation.json"):
             result=u.read_sealed(folder/"ci-observation.json")
             j.require(result["task"]==job["sha256"] and result["receipt"]==receipt["sha256"],"TASK_CI_OBSERVATION_CHANGED")

@@ -212,6 +212,9 @@ def _canonical_turn_receipt(client, canonical, prompt, accept, path, intent, obs
     if recovery_payload is not None:
         # Commit the recovered observation only after all ordinary checks.
         rt.write_new(path / "observed.json", observed)
+    if intent.get("observe_native_activity") is True:
+        from . import native_activity
+        native_activity.capture(path,intent,observed,nodes,payload["current_node"],uid)
     rt.write_new(path / "receipt.json", row)
     return _read_turn_receipt(path,intent,accept)
 

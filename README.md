@@ -73,7 +73,9 @@ Malformed routing may stop with REVIEW. The new transport recovery retries
 only transient failures before send admission; a known delivered turn can
 be checked by read again while it is pending. No automatic replay of an
 uncertain send. HTTP 429 is retried only with a usable explicit retry delay.
-History includes redacted transport status and any saved CI observations.
+History includes redacted transport status, any saved CI observations and
+metadata visible on the canonical conversation ancestry. These metadata
+are partial evidence, not a complete native tool audit.
 A lost follow-up is checked without resending. For a lost first message supply
 `--recover-chat UUID` for the affected chat. Check remote effects before retrying.
 Use `--after ID` for a new goal in the same pair of chats. Old tasks resume

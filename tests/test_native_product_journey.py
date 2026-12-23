@@ -1586,3 +1586,30 @@ def test_ci_observation_exact_run_step_marker_and_scope(monkeypatch):
     assert ci.observe(spec)["marker_observed"]
     assert not ci.observe(dict(spec,head="b"*40))["status"]=="observed"
     assert not ci.observe(dict(spec,step="Missing"))["step_found"]
+
+
+def test_native_activity_observes_only_canonical_turn_metadata(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import native_activity as activity
+    nodes={
+        "m": {"parent":"t","message":{"id":"assistant","author":{"role":"assistant"},
+                                  "metadata":{"model_slug":"gpt-instant-fallback"}}},
+        "t": {"parent":"a","message":{"id":"tool","author":{"role":"tool"},"content":{"secret":"private"}}},
+        "a": {"parent":"u","message":{"id":"call","author":{"role":"assistant"},"recipient":"github"}},
+        "u": {"parent":"old","message":{"id":"user","author":{"role":"user"}}},
+        "old": {"parent":None,"message":{"id":"old-tool","author":{"role":"tool"}}}
+    }
+    result=activity.summarize(nodes,"m","user")
+    assert result["tool_role_messages"]==result["directed_assistant_messages"]==1
+    assert result["reported_model_slug"]=="gpt-instant-fallback"
+    assert "private" not in str(result) and "zero does not" in result["limitation"]
+    replies=iter(["Read\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: DELEGATE",
+                  "No calls","Reported\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Analyze")
+    assert task.drive(root)[0]=="DONE"
+    turn=root/"turn-2"
+    row=task.u.read_sealed(turn/"receipt.json")
+    assert activity.read(turn,row)["tool_role_messages"]==0
+    assert "worker_native_metadata" in chat.sends[2][1]
+    assert "zero does not establish zero tool calls" in chat.sends[2][1]

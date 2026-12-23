@@ -64,7 +64,7 @@ run/job/step and relevant test-output markers when available.
 """
 
 
-def message(job, role, incoming, source, github, route, canonical, feedback, observation):
+def message(job, role, incoming, source, github, route, canonical, feedback, observation, activity):
     prefix = github + "\n" + focused.UI + "\n" + focused.COMMON
     if role == "worker":
         return prefix + WORKER + "\n" + route(incoming["text"])[1]
@@ -75,6 +75,8 @@ def message(job, role, incoming, source, github, route, canonical, feedback, obs
         if source == "worker":
             report = incoming["text"]
             data["worker_report"] = report
+            if activity is not None:
+                data["worker_native_metadata"] = activity
             if "triggerAgenticHandoff" in report:
                 data["handoff_observed"] = "Check effects and choose a feasible next outcome."
         elif source == "self":
