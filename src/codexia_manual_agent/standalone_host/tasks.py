@@ -11,6 +11,8 @@ from . import chat_provisioning as cp, cwa_transport as u, local_storage as rt
 from . import native_watch as watch, program_authority as j
 
 TASK_SCHEMA = 3
+TASK_DELEGATION = "adaptive-v2"
+GITHUB_MENTION = "[$github](app://connector_76869538009648d5b282a4bb21c3d157)"
 WORKSPACE = "kymuco/github-workspace"
 RULES = """Work on the user's task. Answer in their language. Produce a useful standalone
 Markdown deliverable, not a description of planned work. For research, verify
@@ -68,6 +70,8 @@ def start(goal, auth=None, *, after=None, review=False):
             if TASK_SCHEMA == 3:
                 if old["schema"] == 3:
                     worker_parent = row.get("worker_parent")
+                    if TASK_DELEGATION == "adaptive-v2":
+                        context = dict(goal=old["goal"], result=previous_text)
                 else:
                     # Old chats have persistent read-only instructions and different roles.
                     context = dict(goal=old["goal"], result=previous_text)
@@ -75,7 +79,7 @@ def start(goal, auth=None, *, after=None, review=False):
     root = home()/uuid4().hex[:16]
     root.mkdir(mode=0o700)
     rt.write_new(root/"task.json", u.seal(dict(schema=TASK_SCHEMA,task_id=root.name,review=review,
-                                              delegation="focused-v1",
+                                              delegation=TASK_DELEGATION,
                                               context=context,worker_parent=worker_parent,
                                               goal=goal,settings=settings,parent=parent)))
     return root
@@ -152,6 +156,21 @@ def history(root):
             shown.add(cid)
         print(folder.name,role)
         print(display(receipt["text"]))
+        if cp._exists(folder/"ci-observation.json"):
+            result=u.read_sealed(folder/"ci-observation.json")
+            j.require(result["task"]==job["sha256"] and result["receipt"]==receipt["sha256"],"TASK_CI_OBSERVATION_CHANGED")
+            print("CI observation ·",display(j.canonical(result["result"])))
+        for diagnostic in sorted(folder.glob("transport-*.json")):
+            print("Transport ·",display(j.canonical(u.read_sealed(diagnostic))))
+
+
+    # Interrupted turns may have diagnostic records but no canonical notes yet.
+    for folder in sorted(root.glob("turn-*")):
+        if cp._exists(folder/"notes.md"):
+            continue
+        folder=cp.r.safe_path(folder)
+        for diagnostic in sorted(folder.glob("transport-*.json")):
+            print(folder.name,"Transport ·",display(j.canonical(u.read_sealed(diagnostic))))
 
 
 def saved(root):

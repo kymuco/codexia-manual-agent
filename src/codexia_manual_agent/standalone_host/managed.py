@@ -79,6 +79,9 @@ def reference(receipt):
 
 
 def run(root, job, recover, max_turns, review):
+    if job.get("delegation") == "adaptive-v2":
+        from . import adaptive_task
+        return adaptive_task.run(root, job, recover, max_turns, review)
     if cp._exists(root/"result.json"):
         j.require(not recover, "TASK_NO_PENDING_DISPATCH")
         return t.saved(root)

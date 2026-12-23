@@ -11,7 +11,8 @@ The repository name reflects the project's origin as a manually governed coding 
 With the web extra installed and your own CWA session configured, run
 `codexia` and type a goal in your language. Or pass it as one quoted argument.
 A persistent Controller chat receives the goal first. It can answer directly,
-delegate to a separate persistent Worker and manage follow-up work.
+delegate to a separate persistent Worker, replace it when useful, execute
+authorized work directly, and manage follow-ups.
 Neither a checkout nor GitHub Actions is required. Local files are not attached.
 Every new Controller and Worker prompt includes GitHub and UI/UX Pro Max 2.0
 mentions. The Controller keeps the goal and chooses one testable outcome per
@@ -47,19 +48,32 @@ codexia ask "Review kymuco/example and compare open PRs. Read only."
 codexia ask "Fix the date bug in kymuco/example on a new branch, add tests and open a draft PR. No merge."
 ```
 
-The Worker can make authorized remote edits through native tools during the
+The Controller or Worker can make authorized remote edits through native tools during the
 task, before any local archive command. Prompts describe scope and account
 (kymuco). They are not a permission sandbox. Use appropriate connector
 permissions. Controller receives every Worker report and chooses the next
-assignment, accepts the report, returns a final answer or describes a blocker.
+assignment, runs work itself, rotates the Worker chat, accepts the report,
+returns a final answer or describes a blocker. Only one actor works at a time.
+For exact GitHub CI evidence the Controller can request a read-only local
+observer using an already authenticated kymuco gh session. It checks the
+specified repository, head, branch, run attempt, job, step and optionally a
+standalone marker in the job log. It does not prove independent product
+behavior, and a job-log marker is not attributed to any particular step.
+If gh or the evidence is unavailable, the Controller sees that result and
+can choose another verification method. No credentials are solicited.
 A reported DONE is not independent verification. History contains messages,
 not a tool audit. Use `--review` to request extra independent checks.
 
 Tasks run in the foreground without a default message cap. Each exchange uses
 additional requests. `--max-turns 5` budgets five new messages across both chats
 for this invocation. PAUSED retains the task. Use `codexia history ID` for
-the goal, private chat links and dialogue. Use `codexia ask --resume ID` after interruption. Identical
-assignments stop with STALLED. Malformed routing stops with REVIEW.
+the goal, private chat links and dialogue. Use `codexia ask --resume ID` after interruption. Repeated
+assignments are first returned to Controller for a change of strategy.
+Malformed routing may stop with REVIEW. The new transport recovery retries
+only transient failures before send admission; a known delivered turn can
+be checked by read again while it is pending. No automatic replay of an
+uncertain send. HTTP 429 is retried only with a usable explicit retry delay.
+History includes redacted transport status and any saved CI observations.
 A lost follow-up is checked without resending. For a lost first message supply
 `--recover-chat UUID` for the affected chat. Check remote effects before retrying.
 Use `--after ID` for a new goal in the same pair of chats. Old tasks resume

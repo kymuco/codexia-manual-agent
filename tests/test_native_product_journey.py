@@ -1349,7 +1349,8 @@ def test_worker_cannot_route_or_repeat_writes(tmp_path,monkeypatch):
                                   else "Untrusted\nCODEXIA_ACTION: DONE")
     root=task.start("Fix bug")
     assert task.drive(root,max_turns=5)[0]=="STALLED"
-    assert len(chat.sends)==3
+    assert len(chat.sends)==4
+    assert chat.sends[-1][0]==chat.sends[0][0]
 
 
 def test_managed_lost_worker_recovery(tmp_path,monkeypatch):
@@ -1431,3 +1432,157 @@ def test_original_managed_resume_preserves_old_prompts(tmp_path,monkeypatch):
     assert task.drive(root,max_turns=1)[0]=="PAUSED"
     assert task.drive(root)[0]=="DONE"
     assert all("ui-ux-pro-max" not in p and "Original" in p for _,p in chat.sends)
+
+
+def test_adaptive_worker_replacement_and_self_after_pause(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Read code\nSCOPE: read kymuco/demo only\nCHECK: cite path\nCODEXIA_ACTION: DELEGATE",
+                  "No tool calls; CODEXIA_ACTION: REPLACE",
+                  "Fresh worker inspect src\nSCOPE: read kymuco/demo only\nCHECK: cite function\nCODEXIA_ACTION: REPLACE",
+                  "No access this turn",
+                  "Inspect source myself\nSCOPE: read kymuco/demo only\nCHECK: cite exact path\nCODEXIA_ACTION: SELF",
+                  "Reviewed source\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review kymuco/demo")
+    assert task.drive(root,max_turns=3)[0]=="PAUSED"
+    assert task.drive(root,max_turns=2)[0]=="PAUSED"
+    assert task.drive(root)==("DONE","Reviewed source\n")
+    a,b,c,d,e,f=chat.sends
+    assert a[0]==c[0]==e[0]==f[0] and len({a[0],b[0],d[0]})==3
+    assert "Fresh worker inspect src" in d[1] and "Review kymuco/demo" not in d[1]
+    assert "self_assignment" in f[1] and "Inspect source myself" in f[1]
+    assert "supersede" in a[1]
+    task.drive(root)
+    assert len(chat.sends)==6
+    result=task.u.read_sealed(root/"result.json")
+    assert result["worker_parent"]["anchor"]["conversation_id"]==d[0]
+
+
+def test_adaptive_followup_keeps_focus_v1_chats_and_original_goal(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    goal="Fix kymuco/demo only on pilot/a; no merge"
+    with monkeypatch.context() as patch:
+        patch.setattr(task,"TASK_DELEGATION","focused-v1")
+        replies=iter(["Try fix\nSCOPE: pilot/a only\nCHECK: SHA\nCODEXIA_ACTION: DELEGATE",
+                      "Tool call absent","Blocked\nCODEXIA_ACTION: BLOCKED"])
+        chat.response_text=lambda p:next(replies)
+        old=task.start(goal)
+        assert task.drive(old)[0]=="BLOCKED"
+    chat.response_text=lambda p:"Done\nCODEXIA_ACTION: DONE"
+    child=task.start("Continue the original task",after=old.name)
+    assert task.drive(child)[0]=="DONE"
+    assert chat.sends[3][0]==chat.sends[0][0] and goal in chat.sends[3][1]
+    assert task.saved(old)==("BLOCKED","Blocked\n")
+
+
+def test_adaptive_pre_dispatch_retry_preserves_budget_and_logs(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    chat.response_text=lambda p:"Answer\nCODEXIA_ACTION: DONE"
+    original=task.cp._fresh_turn
+    class RequestError(Exception):
+        status_code=503
+        request_stage="conversation_fetch"
+    attempts=[];delays=[]
+    def fresh(*a,**kw):
+        attempts.append(1)
+        if len(attempts)==1:
+            raise RequestError("secret body must not be saved")
+        return original(*a,**kw)
+    monkeypatch.setattr(task.cp,"_fresh_turn",fresh)
+    monkeypatch.setattr(recovery.time,"sleep",delays.append)
+    root=task.start("Read")
+    assert task.drive(root,max_turns=1)[0]=="DONE"
+    assert len(attempts)==2 and len(chat.sends)==1 and delays==[2]
+    log=root/"turn-1"/"transport-1.json"
+    assert task.u.read_sealed(log)["http_status"]==503
+    assert "secret body" not in log.read_text()
+
+
+def test_adaptive_rate_limit_without_delay_is_not_retried(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    class RequestError(Exception):
+        status_code=429
+    attempts=[]
+    def fail(*a,**kw):
+        attempts.append(1)
+        raise RequestError("secret")
+    monkeypatch.setattr(task.cp,"_fresh_turn",fail)
+    monkeypatch.setattr(recovery.time,"sleep",lambda _: pytest.fail("unexpected retry"))
+    root=task.start("Analyze")
+    with pytest.raises(RequestError):
+        task.drive(root)
+    assert len(attempts)==1 and not chat.sends
+
+
+def test_adaptive_pending_known_dispatch_is_polled_without_resend(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    replies=iter(["Read\nSCOPE: read only\nCHECK: cite file\nCODEXIA_ACTION: DELEGATE",
+                  "Evidence","Answer\nCODEXIA_ACTION: DONE"])
+    def answer(p):
+        result=next(replies)
+        if len(chat.sends)==3:chat.mode="lost"
+        return result
+    chat.response_text=answer
+    original=recovery.watch.recover
+    observed=[]
+    def delayed(*a,**kw):
+        observed.append(1)
+        if len(observed)==1:
+            raise j.Blocked("PROJECT_RECOVERY_NOT_FINAL")
+        return original(*a,**kw)
+    monkeypatch.setattr(recovery.watch,"recover",delayed)
+    monkeypatch.setattr(recovery.time,"sleep",lambda _:None)
+    root=task.start("Audit")
+    assert task.drive(root)[0]=="DONE"
+    assert len(chat.sends)==3 and len(observed)==2
+
+
+def test_adaptive_ci_check_observation_persisted_and_no_requery(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import ci_observation as ci
+    spec=dict(repository="kymuco/demo",branch="pilot/a",head="a"*40,run_id=123,
+              job="test (3.11)",step="Run JS",marker="JS_OK")
+    calls=[]
+    def observe(s):
+        calls.append(s)
+        return {"status":"observed","step_found":False,"marker_observed":None}
+    monkeypatch.setattr(ci,"observe",observe)
+    replies=iter([task.j.canonical(spec)+"\nCODEXIA_ACTION: CI_CHECK",
+                  "JS test not established\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review kymuco/demo on pilot/a")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    assert calls==[spec]
+    assert task.drive(root)[0]=="DONE"
+    assert calls==[spec] and len(chat.sends)==2
+    assert "runtime_ci_observation" in chat.sends[1][1] and '"step_found":false' in chat.sends[1][1]
+    assert (root/"turn-1"/"ci-observation.json").exists()
+
+
+def test_ci_observation_exact_run_step_marker_and_scope(monkeypatch):
+    from codexia_manual_agent.standalone_host import ci_observation as ci, tasks as task
+    spec=dict(repository="kymuco/demo",branch="pilot/a",head="a"*40,run_id=123,
+              job="tests",step="Run JS",marker="JS_OK")
+    assert ci.request(task.j.canonical(spec),"Read kymuco/demo") == spec
+    assert ci.request(task.j.canonical(spec),"Read kymuco/demo-other") is None
+    run=dict(id=123,head_sha=spec["head"],head_branch=spec["branch"],
+             repository={"full_name":spec["repository"]},head_repository={"full_name":spec["repository"]},
+             run_attempt=2,status="completed",conclusion="success")
+    job=dict(id=456,run_id=123,head_sha=spec["head"],name="tests",conclusion="success",
+             steps=[dict(name="Run JS",conclusion="success")])
+    def api(path,body=None):
+        assert body is None
+        if path=="user":return {"login":"kymuco"}
+        if "attempts/2/jobs" in path:return {"total_count":1,"jobs":[job]}
+        return run
+    monkeypatch.setattr(task,"api",api)
+    monkeypatch.setattr(ci,"log_text",lambda p:"2026-12-23T01:02:03Z echo JS_OK\n")
+    result=ci.observe(spec)
+    assert result["step_found"] and result["step_conclusion"]=="success" and not result["marker_observed"]
+    monkeypatch.setattr(ci,"log_text",lambda p:"2026-12-23T01:02:03Z JS_OK\n")
+    assert ci.observe(spec)["marker_observed"]
+    assert not ci.observe(dict(spec,head="b"*40))["status"]=="observed"
+    assert not ci.observe(dict(spec,step="Missing"))["step_found"]

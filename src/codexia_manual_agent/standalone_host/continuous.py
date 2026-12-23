@@ -96,21 +96,27 @@ class Session:
         u.check_settings(settings)
         factory,canonical=t.transport()
         print(label,"·","проверяю ответ" if claimed else "работаю",flush=True)
+        adaptive = self.job["schema"] == 3 and self.job.get("delegation") == "adaptive-v2"
+        if adaptive:
+            from . import task_recovery
+        recover_turn = task_recovery.recover if adaptive else watch.recover
         try:
             if unknown:
-                receipt=watch.recover(path,intent,settings,prompt,cid,factory,canonical,t.accept)
+                receipt=recover_turn(path,intent,settings,prompt,cid,factory,canonical,t.accept)
                 self.recover=None
                 return receipt
             if not claimed and self.remaining is not None:
                 self.remaining-=1
-            return cp._fresh_turn(path,intent,settings,prompt,t.accept,
-                                  client_for=factory,canonical=canonical)
+            def send():
+                return cp._fresh_turn(path,intent,settings,prompt,t.accept,
+                                      client_for=factory,canonical=canonical)
+            return task_recovery.fresh(path,send) if adaptive else send()
         except Exception:
             if cp._exists(path/"claimed.json") and not cp._exists(path/"dispatch.json"):
                 raise j.Blocked("TASK_DISPATCH_NOT_RECORDED") from None
             if (not claimed and cid and cp._exists(path/"dispatch.json")
                     and not cp._exists(path/"observed.json")):
-                return watch.recover(path,intent,settings,prompt,cid,factory,canonical,t.accept)
+                return recover_turn(path,intent,settings,prompt,cid,factory,canonical,t.accept)
             if cp._exists(path/"claimed.json") and not cp._exists(path/"receipt.json"):
                 raise j.Blocked("TASK_REPLY_UNCONFIRMED_NO_RESEND") from None
             raise
