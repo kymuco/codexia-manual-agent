@@ -184,6 +184,22 @@ def history(root):
             print(label,"Transport ·",display(j.canonical(u.read_sealed(diagnostic))))
 
 
+def waiting(root,job=None):
+    from . import task_recovery
+    job=u.read_sealed(root/"task.json") if job is None else job
+    j.require(job["task_id"]==root.name,"TASK_CHANGED")
+    if job.get("delegation")!="adaptive-v2" or cp._exists(root/"result.json"):
+        return None
+    for folder in root.glob("turn-*"):
+        if not re.fullmatch(r"turn-\d+",folder.name):
+            continue
+        active,_=task_recovery.selected(cp.r.safe_path(folder))
+        row=task_recovery.active_wait(active)
+        if row is not None:
+            return task_recovery.Waiting(row)
+    return None
+
+
 def saved(root):
     job=u.read_sealed(root/"task.json")
     stem=result_stem(root)
@@ -268,6 +284,7 @@ def add_commands(sub):
                      help="After checking the original chat and effects, authorize one new attempt "
                           "from the verified parent when the prior dispatch remains invisible")
     ask.add_argument("--max-turns",type=int,help="Optional fresh worker + controller calls this run")
+    ask.add_argument("--wait",action="store_true",help="Wait in the foreground for recoverable responses; stop on unknown cooldown or Ctrl+C")
     ask.add_argument("--review",action="store_true",help="Request independent evidence checks before delivery")
     sub.add_parser("history",help="Show verified worker and reviewer notes").add_argument("task_id")
     sub.add_parser("tasks",help="List local tasks")
@@ -288,6 +305,8 @@ def run(args):
                 try:
                     job=u.read_sealed(item/"task.json")
                     state=saved(item)[0] if (item/"result.json").exists() else "PENDING"
+                    if state=="PENDING" and waiting(item,job) is not None:
+                        state="WAITING"
                     print(item.name,state,display(" ".join(job["goal"].split())[:90]))
                 except Exception:
                     print(item.name,"UNREADABLE")
@@ -297,10 +316,18 @@ def run(args):
             return 0
         if args.command=="show":
             root=locate(args.task_id)
-            state,body=saved(root)
+            wait=waiting(root)
+            if wait is not None:
+                state,body="WAITING",wait.message()
+            else:
+                state,body=saved(root)
         else:
             j.require(args.max_turns is None or args.max_turns>0,"TASK_BUDGET_MUST_BE_POSITIVE")
             retry_unseen=getattr(args,"retry_unseen",False)
+            foreground_wait=getattr(args,"wait",False)
+            j.require(not foreground_wait or (not retry_unseen and not args.recover_chat
+                                               and args.max_turns is None),
+                      "TASK_WAIT_INCOMPATIBLE_OPTIONS")
             j.require(not retry_unseen or (args.resume and not args.recover_chat),
                       "TASK_RETRY_REQUIRES_ADAPTIVE_RESUME")
             if args.resume:
@@ -315,9 +342,21 @@ def run(args):
             print("ID",root.name,flush=True)
             state,body=drive(root,recover=args.recover_chat,max_turns=args.max_turns,review=args.review,
                              retry_unseen=retry_unseen)
+            while state=="WAITING" and foreground_wait:
+                from . import task_recovery
+                wait=waiting(root)
+                delay=task_recovery.foreground_delay(wait.row) if wait is not None else None
+                if delay is None:
+                    break
+                print(display(body),flush=True)
+                print(f"WAITING · проверю ответ через {delay:.1f} с. Ctrl+C остановит ожидание.",flush=True)
+                task_recovery.time.sleep(delay)
+                # Replay exact local receipts; no recovery/retry or budget flags
+                # are reused. A claimed turn permits only read recovery.
+                state,body=drive(root,review=args.review)
         print(display(body))
-        if state=="PAUSED":
-            print("PAUSED · Продолжить: codexia ask --resume",root.name)
+        if state in ("PAUSED","WAITING"):
+            print(state,"· Продолжить: codexia ask --resume",root.name)
             return 0
         print(state,"·",root/(result_stem(root)+".md"))
         if state=="DONE":

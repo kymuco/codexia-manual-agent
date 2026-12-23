@@ -1,8 +1,91 @@
 """Retry only pre-dispatch transport failures; recover known dispatched turns by read."""
+import math
 import time
 
 from . import chat_provisioning as cp, cwa_transport as u, local_storage as rt
 from . import native_watch as watch, program_authority as j
+
+
+class Waiting(Exception):
+    """Resumable read-only wait, not a completed task or send permission."""
+
+    def __init__(self,row):
+        self.row=row
+        super().__init__(row["reason"])
+
+    def message(self):
+        text=("Последняя подтверждённая проверка нашла точное поручение без завершённого ответа."
+              if self.row["provider_state"]=="user_visible" else
+              "Доставка поручения не подтверждена канонической историей; повторной отправки не будет.")
+        if self.row["reason"]=="rate_limited":
+            text+=" HTTP 429. "
+            until=self.row["retry_not_before"]
+            text+=("Чтение не ранее "+time.strftime("%Y-%m-%d %H:%M:%S UTC",time.gmtime(until))+"."
+                   if until is not None else "Дождись восстановления доступа перед возобновлением.")
+        return text
+
+
+def diagnostics(path):
+    return sorted(path.glob("transport-*.json"),key=lambda p:int(p.stem.split("-")[-1]))
+
+
+def provider_seen(path):
+    return any(u.read_sealed(p).get("reason")=="PROJECT_RECOVERY_NOT_FINAL"
+               for p in diagnostics(path))
+
+
+def retry_not_before(exc):
+    value=getattr(exc,"retry_after",None)
+    if type(value) in (int,float) and value>0:
+        try:
+            until=time.time()+value
+            if math.isfinite(until) and until<=253402300799:
+                return until
+        except OverflowError:
+            pass
+    return None
+
+
+def active_wait(path):
+    if cp._exists(path/"receipt.json"):
+        return None
+    rows=diagnostics(path)
+    if not rows:
+        return None
+    row=u.read_sealed(rows[-1])
+    wait=row.get("waiting")
+    if wait is not None:
+        intent=u.read_sealed(path/"intent.json")
+        cp._read_dispatch(path,intent)
+        j.require(wait["intent"]==intent["sha256"]
+                  and wait["dispatch"]==u.read_sealed(path/"dispatch.json")["sha256"],
+                  "TASK_WAIT_CHANGED")
+    return wait
+
+
+def check_cooldown(path):
+    j.require(len(diagnostics(path))<10000,"TASK_TRANSPORT_JOURNAL_FULL")
+    wait=active_wait(path)
+    if wait is not None and wait["retry_not_before"] is not None:
+        if time.time()<wait["retry_not_before"]:
+            raise Waiting(wait)
+
+
+def foreground_delay(row):
+    # Only explicit provider delay metadata or a visible pending user turn
+    # warrants another autonomous read. An unknown cooldown never does.
+    if row["reason"]=="rate_limited":
+        until=row["retry_not_before"]
+        return None if until is None else max(15,until-time.time())
+    if row["reason"]=="reply_pending" and row["provider_state"]=="user_visible":
+        return 15
+    return None
+
+
+def wait_now(path):
+    wait=active_wait(path)
+    j.require(wait is not None,"TASK_WAIT_MISSING")
+    raise Waiting(wait)
 
 
 def diagnose(path,exc):
@@ -22,13 +105,25 @@ def diagnose(path,exc):
     if stage in ("chat_requirements","conversation_stream","conversation_prepare",
                  "conversation_fetch","conversation_list","create_conversation"):
         row["stage"]=stage
+    if row["claimed"] and row["dispatch"] and (status==429 or
+            row.get("reason")=="PROJECT_RECOVERY_NOT_FINAL"):
+        intent=u.read_sealed(path/"intent.json")
+        cp._read_dispatch(path,intent)
+        visible=row.get("reason")=="PROJECT_RECOVERY_NOT_FINAL" or provider_seen(path)
+        row["waiting"]=dict(reason="rate_limited" if status==429 else "reply_pending",
+                            provider_state="user_visible" if visible else
+                                "response_ids_recorded" if row["observed"] else "outcome_unknown",
+                            retry_not_before=retry_not_before(exc) if status==429 else None,
+                            intent=intent["sha256"],
+                            dispatch=u.read_sealed(path/"dispatch.json")["sha256"])
     print("Transport ·",row,flush=True)
     # Append a sequential sealed observation; no secret-bearing tracebacks.
     for n in range(1,10001):
         dest=path/f"transport-{n}.json"
         if not cp._exists(dest):
             rt.write_new(dest,u.seal(row))
-            break
+            return
+    raise j.Blocked("TASK_TRANSPORT_JOURNAL_FULL")
 
 
 def retry_delay(exc,attempt):
@@ -68,10 +163,12 @@ def fresh(path,operation,*,read_only=False):
         except Exception as exc:
             diagnose(path,exc)
             # Claim is written before send. A claimed turn may have effects.
-            if (cp._exists(path/"claimed.json") and not read_only) or attempt==2:
+            if cp._exists(path/"claimed.json") and not read_only:
                 raise
-            delay=retry_delay(exc,attempt)
+            delay=retry_delay(exc,attempt) if attempt<2 else None
             if delay is None:
+                if read_only and getattr(exc,"status_code",None)==429:
+                    wait_now(path)
                 raise
             print(f"Transport · {'read-only' if read_only else 'pre-dispatch'} retry in {delay}s",flush=True)
             time.sleep(delay)
@@ -85,14 +182,18 @@ def recover(path,intent,settings,prompt,cid,factory,canonical,accept):
         except j.Blocked as exc:
             # Only poll an exact known user turn whose reply is not final.
             diagnose(path,exc)
-            if str(exc)!="PROJECT_RECOVERY_NOT_FINAL" or attempt==2:
+            if str(exc)!="PROJECT_RECOVERY_NOT_FINAL":
                 raise
+            if attempt==2:
+                wait_now(path)
             delay=(2,5)[attempt]
             print("Transport · waiting for known conversation reply",flush=True)
         except Exception as exc:
             diagnose(path,exc)
             delay=retry_delay(exc,attempt) if attempt<2 else None
             if delay is None:
+                if getattr(exc,"status_code",None)==429:
+                    wait_now(path)
                 raise read_failure(exc) from None
             print(f"Transport · read-only recovery retry in {delay}s",flush=True)
         time.sleep(delay)
@@ -114,9 +215,10 @@ def _retry_record(path,intent):
               and not cp._exists(path/"observed.json") and not cp._exists(path/"receipt.json"),
               "TASK_RETRY_NOT_UNOBSERVED")
     dispatch=cp._read_dispatch(path,intent)
-    diagnostics=sorted(path.glob("transport-*.json"),key=lambda p:int(p.stem.split("-")[-1]))
-    j.require(bool(diagnostics),"TASK_RETRY_MISSING_OBSERVATION")
-    observation=u.read_sealed(diagnostics[-1])
+    rows=diagnostics(path)
+    j.require(bool(rows),"TASK_RETRY_MISSING_OBSERVATION")
+    j.require(not provider_seen(path),"TASK_RETRY_PREVIOUSLY_VISIBLE")
+    observation=u.read_sealed(rows[-1])
     j.require(observation.get("reason")=="PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE"
               and observation.get("claimed") is True and observation.get("dispatch") is True
               and observation.get("observed") is False,"TASK_RETRY_MISSING_OBSERVATION")

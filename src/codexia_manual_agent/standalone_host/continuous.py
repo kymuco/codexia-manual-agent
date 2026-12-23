@@ -92,13 +92,14 @@ class Session:
             return None
         if not existing:
             rt.write_new(path/"intent.json",intent)
+        adaptive = self.job["schema"] == 3 and self.job.get("delegation") == "adaptive-v2"
+        if adaptive:
+            from . import task_recovery
+            task_recovery.check_cooldown(path)
         settings=self.job["settings"]
         u.check_settings(settings)
         factory,canonical=t.transport()
         print(label,"·","проверяю ответ" if claimed else "работаю",flush=True)
-        adaptive = self.job["schema"] == 3 and self.job.get("delegation") == "adaptive-v2"
-        if adaptive:
-            from . import task_recovery
         recover_turn = task_recovery.recover if adaptive else watch.recover
         try:
             if unknown:
@@ -113,7 +114,10 @@ class Session:
                                       **({"excluded_user":excluded_user} if excluded_user else {}))
             return task_recovery.fresh(path,send,read_only=claimed) if adaptive else send()
         except Exception as exc:
-            if isinstance(exc,j.Blocked) and str(exc)=="TASK_SUPERSEDED_DISPATCH_VISIBLE":
+            if adaptive and isinstance(exc,task_recovery.Waiting):
+                raise
+            if isinstance(exc,j.Blocked) and str(exc) in (
+                    "TASK_SUPERSEDED_DISPATCH_VISIBLE","TASK_TRANSPORT_JOURNAL_FULL"):
                 raise
             if cp._exists(path/"claimed.json") and not cp._exists(path/"dispatch.json"):
                 raise j.Blocked("TASK_DISPATCH_NOT_RECORDED") from None
@@ -123,7 +127,7 @@ class Session:
                     # Do not make another request during an unknown cooldown.
                     delay=task_recovery.retry_delay(exc,0)
                     if delay is None:
-                        raise task_recovery.read_failure(exc) from None
+                        task_recovery.wait_now(path)
                     print(f"Transport · read-only recovery in {delay}s",flush=True)
                     task_recovery.time.sleep(delay)
                 return recover_turn(path,intent,settings,prompt,cid,factory,canonical,t.accept)
@@ -131,6 +135,8 @@ class Session:
                 if adaptive:
                     if isinstance(exc,j.Blocked):
                         raise
+                    if getattr(exc,"status_code",None)==429 and cp._exists(path/"observed.json"):
+                        task_recovery.wait_now(path)
                     if getattr(exc,"status_code",None) in (429,401,403):
                         raise task_recovery.read_failure(exc) from None
                 raise j.Blocked("TASK_REPLY_UNCONFIRMED_NO_RESEND") from None

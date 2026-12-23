@@ -30,8 +30,23 @@ codexia tasks
 codexia show TASK_ID
 codexia ask --after TASK_ID "Adapt the proposal to Windows."
 codexia ask --resume TASK_ID
+codexia ask --resume TASK_ID --wait
 codexia publish TASK_ID
 ```
+
+For an adaptive Controller/Worker task, `WAITING` is a resumable state, not
+a result: the exact local dispatch is recorded, but its response is not yet
+canonical. Inspect it with `codexia tasks`, `codexia show TASK_ID` or `history`.
+By default, resume manually. With `--wait`, Codexia stays in the foreground
+and retries read-only reconciliation of a visible pending turn, or honours an
+explicit valid Retry-After. It never reads before the stored deadline, including
+after restart. When the cooldown is unknown, it stops at WAITING rather than
+guessing or repeatedly polling. Ctrl+C stops foreground waiting; the saved
+dispatch is unchanged and a later resume continues the exact task.
+No waiting state grants permission to resend an uncertain request. If a first
+turn has no known conversation, use the existing explicit `--recover-chat`
+procedure; branch conflicts and authentication errors still block. Do not
+combine `--wait` with `--retry-unseen`, `--recover-chat` or `--max-turns`.
 
 Set `CODEXIA_AUTH_FILE` or use `--auth-file` for a specific session. Otherwise
 Codexia checks `~/.codexia/auth_data.json`, then on Windows the existing

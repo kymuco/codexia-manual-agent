@@ -1634,13 +1634,11 @@ def test_adaptive_recovery_keeps_rate_limit_and_missing_dispatch_distinct(tmp_pa
         return read(cid)
     monkeypatch.setattr(chat,"_get_conversation_payload",interrupted)
     monkeypatch.setattr(recovery.time,"sleep",lambda _:pytest.fail("429 without delay"))
-    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
-        task.drive(root)
+    assert task.drive(root)[0]=="WAITING"
     assert len(calls)==2 and len(chat.sends)==1
     turn=root/"turn-2"
     assert (turn/"dispatch.json").exists() and not (turn/"observed.json").exists()
-    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
-        task.drive(root)
+    assert task.drive(root)[0]=="WAITING"
     assert len(calls)==3 and len(chat.sends)==1
     log=turn/"transport-2.json"
     assert task.u.read_sealed(log)["http_status"]==429 and "private" not in log.read_text()
@@ -1666,8 +1664,7 @@ def test_adaptive_recovery_reads_pending_exact_user_then_finishes_without_send(t
         send(*a,**kw)
         raise RequestError("private")
     monkeypatch.setattr(chat,"send",lost)
-    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
-        task.drive(root)
+    assert task.drive(root)[0]=="WAITING"
     read=chat._get_conversation_payload
     delays=[]
     monkeypatch.setattr(recovery.time,"sleep",delays.append)
@@ -1698,8 +1695,7 @@ def test_adaptive_recovery_does_not_poll_conflicting_active_branch(tmp_path,monk
         send(*a,**kw)
         raise RequestError("private")
     monkeypatch.setattr(chat,"send",lost)
-    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
-        task.drive(root)
+    assert task.drive(root)[0]=="WAITING"
     payload=chat.payloads[chat.last]
     user=payload["mapping"][payload["current_node"]]["parent"]
     # The dispatch is present but is no longer on the active branch.
@@ -1726,8 +1722,7 @@ def test_adaptive_recovery_temporary_read_error_is_retried_only_by_read(tmp_path
         send(*a,**kw)
         raise RequestError("private")
     monkeypatch.setattr(chat,"send",lost)
-    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
-        task.drive(root)
+    assert task.drive(root)[0]=="WAITING"
     read=chat._get_conversation_payload
     delays=[];calls=[]
     monkeypatch.setattr(recovery.time,"sleep",delays.append)
@@ -1763,8 +1758,7 @@ def _unseen_followup(tmp_path,monkeypatch):
             raise RequestError("private")
         return read(cid)
     monkeypatch.setattr(chat,"_get_conversation_payload",interrupted)
-    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
-        task.drive(root)
+    assert task.drive(root)[0]=="WAITING"
     monkeypatch.setattr(chat,"_get_conversation_payload",read)
     assert len(chat.sends)==1
     return task,chat,root,RequestError
@@ -1809,8 +1803,7 @@ def test_operator_retry_never_replaces_a_late_visible_response(tmp_path,monkeypa
         send(*a,**kw)
         raise RequestError("private")
     monkeypatch.setattr(chat,"send",lost)
-    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
-        task.drive(root)
+    assert task.drive(root)[0]=="WAITING"
     assert task.drive(root,retry_unseen=True)[0]=="DONE"
     assert len(chat.sends)==2 and not (root/"turn-2"/"retry-authorized.json").exists()
 
@@ -1844,8 +1837,7 @@ def test_operator_retry_lost_new_response_is_recovered_without_new_attempt(tmp_p
         send(*a,**kw)
         raise RequestError("private")
     monkeypatch.setattr(chat,"send",lost)
-    with pytest.raises(j.Blocked,match="TASK_RECOVERY_RATE_LIMITED_NO_RESEND"):
-        task.drive(root,retry_unseen=True)
+    assert task.drive(root,retry_unseen=True)[0]=="WAITING"
     assert len(chat.sends)==2
     retry=root/"turn-2"/"retry"
     assert (retry/"dispatch.json").exists() and not (retry/"receipt.json").exists()
@@ -1861,3 +1853,298 @@ def test_retry_unseen_on_new_task_does_not_send(tmp_path,monkeypatch):
     with pytest.raises(j.Blocked,match="TASK_RETRY_REQUIRES_UNSEEN_DISPATCH"):
         task.drive(root,retry_unseen=True)
     assert not chat.sends
+
+
+def test_waiting_for_visible_pending_turn_survives_restart(tmp_path,monkeypatch,capsys):
+    from codexia_manual_agent.cli import main
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    send=chat.send
+    read=chat._get_conversation_payload
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise TimeoutError("private")
+    monkeypatch.setattr(chat,"send",lost)
+    def pending(cid):
+        payload=read(cid)
+        node=payload["mapping"][payload["current_node"]]
+        if len(chat.sends)==2:
+            return dict(payload,current_node=node["parent"])
+        return payload
+    monkeypatch.setattr(chat,"_get_conversation_payload",pending)
+    monkeypatch.setattr(recovery.time,"sleep",lambda _:None)
+    # Known exact user turn, but no completed response in this invocation.
+    assert task.drive(root)[0]=="WAITING"
+    assert len(chat.sends)==2 and not (root/"result.json").exists()
+    waiting=recovery.active_wait(root/"turn-2")
+    assert waiting["provider_state"]=="user_visible" and waiting["reason"]=="reply_pending"
+    assert main(["tasks"])==0 and "WAITING" in capsys.readouterr().out
+    assert main(["show",root.name])==0 and "WAITING" in capsys.readouterr().out
+    monkeypatch.setattr(chat,"_get_conversation_payload",read)
+    assert task.drive(root)[0]=="DONE" and len(chat.sends)==2
+    assert recovery.active_wait(root/"turn-2") is None
+
+
+def test_waiting_for_rate_limit_preserves_until_across_resume(tmp_path,monkeypatch,capsys):
+    from codexia_manual_agent.cli import main
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    task,chat=_task_env(tmp_path,monkeypatch)
+    class RateLimit(Exception):
+        status_code=429
+        retry_after=180
+        request_stage="conversation_fetch"
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    send=chat.send
+    calls=[]
+    read=chat._get_conversation_payload
+    def limited(*a,**kw):
+        send(*a,**kw)
+        raise RateLimit("private")
+    monkeypatch.setattr(chat,"send",limited)
+    clock=[1000]
+    monkeypatch.setattr(recovery.time,"time",lambda:clock[0])
+    monkeypatch.setattr(recovery.time,"sleep",lambda _:pytest.fail("must return durable wait"))
+    assert task.drive(root)[0]=="WAITING"
+    waiting=recovery.active_wait(root/"turn-2")
+    assert waiting["retry_not_before"]==1180
+    assert waiting["provider_state"]=="outcome_unknown"
+    assert waiting["reason"]=="rate_limited"
+    def counted(cid):
+        calls.append(cid)
+        return read(cid)
+    monkeypatch.setattr(chat,"_get_conversation_payload",counted)
+    clock[0]=1179
+    assert main(["ask","--resume",root.name])==0
+    assert "WAITING" in capsys.readouterr().out
+    assert not calls and len(chat.sends)==2 and not (root/"result.json").exists()
+    clock[0]=1180
+    assert task.drive(root)[0]=="DONE" and len(calls)==1 and len(chat.sends)==2
+
+
+def test_waiting_after_returned_response_ids_preserves_read_side_cooldown(tmp_path,monkeypatch):
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    task,chat=_task_env(tmp_path,monkeypatch)
+    class RateLimit(Exception):
+        status_code=429
+        retry_after=180
+        request_stage="conversation_fetch"
+    chat.response_text=lambda p:"Verified\nCODEXIA_ACTION: DONE"
+    root=task.start("Review")
+    read=chat._get_conversation_payload
+    calls=[]
+    def limited(cid):
+        calls.append(cid)
+        raise RateLimit("private")
+    monkeypatch.setattr(chat,"_get_conversation_payload",limited)
+    clock=[1000]
+    monkeypatch.setattr(recovery.time,"time",lambda:clock[0])
+    assert task.drive(root)[0]=="WAITING"
+    turn=root/"turn-1"
+    assert (turn/"observed.json").exists() and not (turn/"receipt.json").exists()
+    waiting=recovery.active_wait(turn)
+    assert waiting["provider_state"]=="response_ids_recorded"
+    assert waiting["retry_not_before"]==1180
+    assert task.drive(root)[0]=="WAITING"
+    assert len(calls)==1 and len(chat.sends)==1
+    clock[0]=1180
+    monkeypatch.setattr(chat,"_get_conversation_payload",read)
+    assert task.drive(root)[0]=="DONE" and len(chat.sends)==1
+
+
+def test_observed_pending_turn_cannot_be_replaced_if_it_later_disappears(tmp_path,monkeypatch):
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    read=chat._get_conversation_payload
+    original=read(chat.last)
+    # Copy the initially canonical history before its mutable fixture changes.
+    import copy
+    original=copy.deepcopy(original)
+    send=chat.send
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise TimeoutError("private")
+    monkeypatch.setattr(chat,"send",lost)
+    def pending(cid):
+        payload=read(cid)
+        if len(chat.sends)==2:
+            return dict(payload,current_node=payload["mapping"][payload["current_node"]]["parent"])
+        return payload
+    monkeypatch.setattr(chat,"_get_conversation_payload",pending)
+    monkeypatch.setattr(recovery.time,"sleep",lambda _:None)
+    assert task.drive(root)[0]=="WAITING"
+    monkeypatch.setattr(chat,"_get_conversation_payload",lambda _:original)
+    with pytest.raises(j.Blocked,match="TASK_RETRY_PREVIOUSLY_VISIBLE"):
+        task.drive(root,retry_unseen=True)
+    assert len(chat.sends)==2
+    assert not (root/"turn-2"/"retry-authorized.json").exists()
+    assert recovery.active_wait(root/"turn-2") is None
+
+
+def test_interrupting_inline_cooldown_keeps_wait_and_never_reads_early(tmp_path,monkeypatch):
+    from codexia_manual_agent.cli import main
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    task,chat=_task_env(tmp_path,monkeypatch)
+    class RateLimit(Exception):
+        status_code=429
+        retry_after=17
+        request_stage="conversation_fetch"
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    send=chat.send
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise RateLimit("private")
+    monkeypatch.setattr(chat,"send",lost)
+    clock=[1000]
+    monkeypatch.setattr(recovery.time,"time",lambda:clock[0])
+    def cancel(seconds):
+        assert seconds==17
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(recovery.time,"sleep",cancel)
+    assert main(["ask","--resume",root.name])==130
+    assert recovery.active_wait(root/"turn-2")["retry_not_before"]==1017
+    read=chat._get_conversation_payload
+    monkeypatch.setattr(chat,"_get_conversation_payload",lambda _:pytest.fail("early read"))
+    assert task.drive(root)[0]=="WAITING"
+    assert len(chat.sends)==2
+    clock[0]=1017
+    monkeypatch.setattr(chat,"_get_conversation_payload",read)
+    assert task.drive(root)[0]=="DONE" and len(chat.sends)==2
+
+
+def test_foreground_wait_continues_visible_reply_without_manual_resume(tmp_path,monkeypatch,capsys):
+    from codexia_manual_agent.cli import main
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    send=chat.send
+    read=chat._get_conversation_payload
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise TimeoutError("private")
+    monkeypatch.setattr(chat,"send",lost)
+    waits=[]; reads=[]
+    def pending(cid):
+        payload=read(cid)
+        if len(chat.sends)==2:
+            reads.append(cid)
+            if len(reads)<=3:
+                return dict(payload,current_node=payload["mapping"][payload["current_node"]]["parent"])
+        return payload
+    monkeypatch.setattr(chat,"_get_conversation_payload",pending)
+    monkeypatch.setattr(recovery.time,"sleep",waits.append)
+    assert main(["ask","--resume",root.name,"--wait"])==0
+    assert "WAITING" in capsys.readouterr().out
+    assert waits==[2,5,15] and len(reads)==4 and len(chat.sends)==2
+    assert task.saved(root)[0]=="DONE"
+
+
+@pytest.mark.parametrize("retry_after",[None,180])
+def test_foreground_wait_never_retries_unknown_cooldown_or_reads_early(tmp_path,monkeypatch,retry_after):
+    from codexia_manual_agent.cli import main
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    task,chat=_task_env(tmp_path,monkeypatch)
+    class RateLimit(Exception):
+        status_code=429
+        request_stage="conversation_fetch"
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    send=chat.send
+    def lost(*a,**kw):
+        send(*a,**kw)
+        error=RateLimit("private")
+        error.retry_after=retry_after
+        raise error
+    monkeypatch.setattr(chat,"send",lost)
+    clock=[1000]
+    monkeypatch.setattr(recovery.time,"time",lambda:clock[0])
+    read=chat._get_conversation_payload
+    calls=[]; waits=[]
+    def checked(cid):
+        if len(chat.sends)==2:
+            assert retry_after is not None and clock[0]>=1000+retry_after
+            calls.append(cid)
+        return read(cid)
+    monkeypatch.setattr(chat,"_get_conversation_payload",checked)
+    def sleep(seconds):
+        waits.append(seconds)
+        clock[0]+=seconds
+    monkeypatch.setattr(recovery.time,"sleep",sleep)
+    assert main(["ask","--resume",root.name,"--wait"])==0
+    assert len(chat.sends)==2
+    if retry_after is None:
+        assert not calls and not waits and not (root/"result.json").exists()
+    else:
+        assert waits==[180] and len(calls)==1 and task.saved(root)[0]=="DONE"
+
+
+def test_foreground_wait_cancel_retains_same_dispatch_and_rejects_unsafe_flags(tmp_path,monkeypatch):
+    from codexia_manual_agent.cli import main
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    task,chat=_task_env(tmp_path,monkeypatch)
+    class RateLimit(Exception):
+        status_code=429
+        retry_after=180
+    replies=iter(["Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    for option in (["--retry-unseen"],["--recover-chat","unknown"],["--max-turns","1"]):
+        assert main(["ask","--resume",root.name,"--wait",*option])==1
+        assert len(chat.sends)==1
+    send=chat.send
+    def lost(*a,**kw):
+        send(*a,**kw)
+        raise RateLimit("private")
+    monkeypatch.setattr(chat,"send",lost)
+    def cancel(seconds):
+        assert seconds<=180 and seconds>0
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(recovery.time,"sleep",cancel)
+    assert main(["ask","--resume",root.name,"--wait"])==130
+    assert len(chat.sends)==2 and recovery.active_wait(root/"turn-2") is not None
+    assert not (root/"result.json").exists()
+
+
+def test_full_transport_journal_fails_closed_before_read_or_send(tmp_path,monkeypatch):
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    task,chat=_task_env(tmp_path,monkeypatch)
+    chat.response_text=lambda p:"Check evidence\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF"
+    root=task.start("Review")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    original=recovery.diagnostics
+    monkeypatch.setattr(recovery,"diagnostics",
+                        lambda path:[None]*10000 if path.name=="turn-2" else original(path))
+    monkeypatch.setattr(chat,"_get_conversation_payload",lambda _:pytest.fail("read on full journal"))
+    with pytest.raises(j.Blocked,match="TASK_TRANSPORT_JOURNAL_FULL"):
+        task.drive(root)
+    assert len(chat.sends)==1
+    exists=recovery.cp._exists
+    monkeypatch.setattr(recovery.cp,"_exists",lambda path:path.name.startswith("transport-") or exists(path))
+    with pytest.raises(j.Blocked,match="TASK_TRANSPORT_JOURNAL_FULL"):
+        recovery.diagnose(root/"turn-2",TimeoutError("private"))

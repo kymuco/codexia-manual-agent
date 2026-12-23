@@ -56,6 +56,8 @@ def run(root, job, recover, max_turns, review, *, retry_unseen=False):
         try:
             receipt = session.turn(path,prompt,intent,parent,f"{n} · {role.title()}",
                                    excluded_user=excluded)
+        except task_recovery.Waiting as exc:
+            return "WAITING",exc.message()
         except j.Blocked as exc:
             if not allow_retry or str(exc)!="PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE":
                 raise
@@ -64,8 +66,11 @@ def run(root, job, recover, max_turns, review, *, retry_unseen=False):
             path=cp._folder(path)
             prompt,intent=task_recovery.retry_request(original_prompt,original_intent)
             print("Recovery · original dispatch preserved; one operator-authorized new attempt",flush=True)
-            receipt=session.turn(path,prompt,intent,parent,f"{n} · {role.title()} · retry",
-                                 excluded_user=excluded)
+            try:
+                receipt=session.turn(path,prompt,intent,parent,f"{n} · {role.title()} · retry",
+                                     excluded_user=excluded)
+            except task_recovery.Waiting as waiting:
+                return "WAITING",waiting.message()
         if receipt is None:
             return "PAUSED", answer
         cid = receipt["anchor"]["conversation_id"]
