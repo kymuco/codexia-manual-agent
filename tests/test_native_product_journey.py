@@ -2364,3 +2364,15 @@ def test_existing_followup_intent_can_reanchor_with_new_runtime(tmp_path,monkeyp
     assert (turn/"intent.json").read_bytes()==original
     assert "branch rules" not in prompt and "branch rules" in chat.sends[-1][1]
     assert len(chat.sends)==2
+
+def test_ci_scope_recognizes_explicit_github_url_and_never_reuses_old_repo():
+    from codexia_manual_agent.standalone_host import ci_observation as ci, tasks as task
+    spec=dict(repository="kymuco/demo",branch="pilot/a",head="a"*40,run_id=123,
+              job="tests",step="JS",marker="JS_OK")
+    job=dict(goal="Review https://github.com/kymuco/other/pull/1",
+             ci_scope_goal="Review kymuco/demo")
+    assert ci.scope_goal(job)==job["goal"]
+    assert ci.request(task.j.canonical(spec),ci.scope_goal(job)) is None
+    assert ci.request(task.j.canonical(dict(spec,repository="kymuco/other")),ci.scope_goal(job))
+    assert ci.request(task.j.canonical(spec),"Review https://github.com/kymuco/demo-other") is None
+    assert ci.request(task.j.canonical(spec),"Review https://github.com/kymuco/demo") == spec

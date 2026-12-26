@@ -8,7 +8,10 @@ from . import local_storage as rt, tasks as t
 # Conservatively treat an owner/name reference in the current human goal as
 # a new scope. Only a sealed human goal may supply inherited CI scope; the
 # previous result and model reports are never considered.
-REPOSITORY_REFERENCE = re.compile(r"(?<![\w./-])[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?![\w./-])")
+REPOSITORY_REFERENCE = re.compile(
+    r"(?<![\w./-])[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?![\w./-])"
+    r"|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+)
 
 
 def scope_goal(job):
@@ -30,7 +33,9 @@ def request(body, goal):
     repo, branch, head = (spec[k] for k in ("repository","branch","head"))
     if not isinstance(repo, str) or not re.fullmatch(r"kymuco/[A-Za-z0-9_.-]{1,100}", repo):
         return None
-    if not re.search(r"(?<![\w./-])"+re.escape(repo)+r"(?![\w./-])", goal):
+    exact=re.escape(repo)
+    if not (re.search(r"(?<![\w./-])"+exact+r"(?![\w./-])",goal)
+            or re.search(r"(?<![\w./-])https://github\.com/"+exact+r"(?![\w.-])",goal)):
         return None
     if not isinstance(branch, str) or not re.fullmatch(r"[a-zA-Z0-9_./-]{1,200}",branch):
         return None
