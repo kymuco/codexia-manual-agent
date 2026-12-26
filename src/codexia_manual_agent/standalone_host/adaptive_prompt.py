@@ -56,6 +56,27 @@ external dependency and smallest human action after reasonable recovery.
 Keep final reports readable as plain Markdown.
 """
 
+BRANCH_PREFLIGHT = """
+Before the first GitHub write to a target branch (including branch creation),
+use actual read-only native GitHub calls to verify account, repository identity,
+current ref/base, push permissions and applicable branch rules / rulesets.
+Inspect effective rules for the exact target, not just main: include/exclude
+patterns (including all branches), active enforcement and PR-only restrictions
+can cover feature branches. Use the effective branch-rules endpoint and
+ruleset details when exposed by the connector; examine classic branch
+protection as well. Record exact observed rule or evidence unavailability.
+Do not assume push permission implies direct writes are allowed. When a rule
+blocks the authorized delivery, report the observed rule and request the
+smallest human decision; do not create another branch without authorization.
+Never change rules, bypass required approvals or substitute accounts. Recheck
+after a changed target, rule rejection or operator-reported rule change.
+If rule evidence cannot be retrieved, explicitly distinguish unknown from
+unprotected; honor any observed restriction and all provider approvals.
+Do not turn a read-only task into a write task. Controller must carry these
+checks into any delegated write assignment and reuse current verified evidence
+rather than repeating a complete audit at each turn.
+"""
+
 WORKER = focused.WORKER + """
 Report whether tools were discovered, actually invoked, and what exact
 observations or errors resulted. If you made no calls say so; don't diagnose
@@ -66,8 +87,14 @@ run/job/step and relevant test-output markers when available.
 
 def message(job, role, incoming, source, github, route, canonical, feedback, observation, activity):
     prefix = github + "\n" + focused.UI + "\n" + focused.COMMON
+    preflight = BRANCH_PREFLIGHT if job.get("prompt_policy")=="branch-preflight-v1" else ""
+    manager = MANAGER
+    if preflight:
+        manager=manager.replace("when the repository is explicitly named in the human goal.",
+                                "when the repository is explicitly named in the current or inherited human goal.")
+
     if role == "worker":
-        return prefix + WORKER + "\n" + route(incoming["text"])[1]
+        return prefix + WORKER + preflight + "\n" + route(incoming["text"])[1]
     data = {"human_goal": job["goal"]}
     if job.get("context"):
         data["previous_task_for_context_only"] = job["context"]
@@ -87,4 +114,4 @@ def message(job, role, incoming, source, github, route, canonical, feedback, obs
         data["review"] = "Independently cross-check evidence before delivery."
     if feedback:
         data["routing_feedback"] = feedback
-    return prefix + MANAGER + "\n" + canonical(data)
+    return prefix + manager + preflight + "\n" + canonical(data)

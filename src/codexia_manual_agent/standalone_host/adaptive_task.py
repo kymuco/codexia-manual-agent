@@ -41,7 +41,15 @@ def run(root, job, recover, max_turns, review, *, retry_unseen=False):
         base = loop.checkpoint(root, n)
         original_intent, original_prompt = intent, prompt
         path, excluded = task_recovery.selected(base,intent)
-        if excluded:
+        if path != base and not excluded:
+            j.require(n==1 and role=="controller" and parent==job["parent"]
+                      and parent and job.get("context"),"TASK_REANCHOR_NOT_INHERITED")
+            path=cp._folder(path)
+            prompt,intent=task_recovery.reanchor_request(prompt,intent)
+            # Both inherited chats are retired; never send a stale assignment
+            # into a Worker that has lost its corresponding Controller context.
+            parent=parents["controller"]=parents["worker"]=None
+        elif excluded:
             path=cp._folder(path)
             prompt,intent=task_recovery.retry_request(prompt,intent)
         fresh = not cp._exists(path/"receipt.json")
@@ -59,18 +67,37 @@ def run(root, job, recover, max_turns, review, *, retry_unseen=False):
         except task_recovery.Waiting as exc:
             return "WAITING",exc.message()
         except j.Blocked as exc:
-            if not allow_retry or str(exc)!="PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE":
+            if (str(exc)=="COGNITION_PARENT_CHANGED" and n==1 and role=="controller"
+                    and path==base and job.get("context") and parent==job["parent"]
+                    and parent and not allow_retry and not session.recover
+                    and not any(cp._exists(base/name) for name in
+                                ("claimed.json","dispatch.json","observed.json","receipt.json"))):
+                task_recovery.approve_reanchor(base,original_intent)
+                path,_=task_recovery.selected(base,original_intent)
+                path=cp._folder(path)
+                prompt,intent=task_recovery.reanchor_request(original_prompt,original_intent)
+                parent=parents["controller"]=parents["worker"]=None
+                # The rejected inherited turn did not consume a native send.
+                if session.remaining is not None:
+                    session.remaining+=1
+                print("Recovery · inherited chat changed before dispatch; fresh Controller",flush=True)
+                try:
+                    receipt=session.turn(path,prompt,intent,parent,f"{n} · Controller · reanchor")
+                except task_recovery.Waiting as waiting:
+                    return "WAITING",waiting.message()
+            elif allow_retry and str(exc)=="PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE":
+                task_recovery.approve_retry(base,original_intent)
+                path,excluded=task_recovery.selected(base,original_intent)
+                path=cp._folder(path)
+                prompt,intent=task_recovery.retry_request(original_prompt,original_intent)
+                print("Recovery · original dispatch preserved; one operator-authorized new attempt",flush=True)
+                try:
+                    receipt=session.turn(path,prompt,intent,parent,f"{n} · {role.title()} · retry",
+                                         excluded_user=excluded)
+                except task_recovery.Waiting as waiting:
+                    return "WAITING",waiting.message()
+            else:
                 raise
-            task_recovery.approve_retry(base,original_intent)
-            path,excluded=task_recovery.selected(base,original_intent)
-            path=cp._folder(path)
-            prompt,intent=task_recovery.retry_request(original_prompt,original_intent)
-            print("Recovery · original dispatch preserved; one operator-authorized new attempt",flush=True)
-            try:
-                receipt=session.turn(path,prompt,intent,parent,f"{n} · {role.title()} · retry",
-                                     excluded_user=excluded)
-            except task_recovery.Waiting as waiting:
-                return "WAITING",waiting.message()
         if receipt is None:
             return "PAUSED", answer
         cid = receipt["anchor"]["conversation_id"]

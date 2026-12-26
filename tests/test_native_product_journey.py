@@ -2204,3 +2204,163 @@ def test_full_transport_journal_fails_closed_before_read_or_send(tmp_path,monkey
     monkeypatch.setattr(recovery.cp,"_exists",lambda path:path.name.startswith("transport-") or exists(path))
     with pytest.raises(j.Blocked,match="TASK_TRANSPORT_JOURNAL_FULL"):
         recovery.diagnose(root/"turn-2",TimeoutError("private"))
+
+def test_after_reanchors_only_before_dispatch_and_replays(tmp_path,monkeypatch,capsys):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Inspect\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: DELEGATE",
+                  "Evidence","Initial report\nCODEXIA_ACTION: DONE",
+                  "Continue\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: DELEGATE",
+                  "New evidence","Follow-up report\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review kymuco/demo")
+    assert task.drive(root)[0]=="DONE"
+    old_controller,old_worker=chat.sends[0][0],chat.sends[1][0]
+    child=task.start("Continue",after=root.name)
+    current=chat.payloads[old_controller]
+    current["mapping"][current["current_node"]]["message"]["content"]["parts"]=["Externally edited"]
+    assert task.drive(child,max_turns=1)[0]=="PAUSED"
+    turn=child/"turn-1"
+    original=(turn/"intent.json").read_bytes()
+    assert (turn/"reanchor-authorized.json").is_file()
+    assert not any((turn/k).exists() for k in ("claimed.json","dispatch.json","receipt.json"))
+    assert (turn/"reanchor"/"receipt.json").is_file()
+    assert chat.sends[3][0] not in (old_controller,old_worker)
+    assert "Initial report" in chat.sends[3][1] and "Review kymuco/demo" in chat.sends[3][1]
+    assert "Reconcile" in chat.sends[3][1]
+    assert task.drive(child)==("DONE","Follow-up report\n")
+    assert (turn/"intent.json").read_bytes()==original
+    assert len(chat.sends)==6 and chat.sends[4][0] not in (old_controller,old_worker,chat.sends[3][0])
+    assert chat.sends[5][0]==chat.sends[3][0]
+    task.history(child)
+    assert "turn-1/reanchor" in capsys.readouterr().out
+    next_task=task.start("Another follow-up",after=child.name)
+    assert task.u.read_sealed(next_task/"task.json")["parent"]["anchor"]["conversation_id"]==chat.sends[5][0]
+
+
+def test_after_reanchor_never_after_claim(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import chat_provisioning as cp
+    chat.response_text=lambda p:"Initial\nCODEXIA_ACTION: DONE"
+    root=task.start("Review kymuco/demo")
+    task.drive(root)
+    child=task.start("Continue",after=root.name)
+    original=cp._current_parent
+    calls=[]
+    def changed(*a,**kw):
+        calls.append(1)
+        if len(calls)==2:
+            raise j.Blocked("COGNITION_PARENT_CHANGED")
+        return original(*a,**kw)
+    monkeypatch.setattr(cp,"_current_parent",changed)
+    with pytest.raises(j.Blocked):
+        task.drive(child)
+    turn=child/"turn-1"
+    assert (turn/"claimed.json").is_file() and (turn/"dispatch.json").is_file()
+    assert not (turn/"reanchor-authorized.json").exists()
+    assert len(chat.sends)==1
+
+
+def test_in_task_parent_change_remains_blocked(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    chat.response_text=lambda p:"Inspect\nSCOPE: read only\nCHECK: source\nCODEXIA_ACTION: SELF"
+    root=task.start("Review kymuco/demo")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    payload=chat.payloads[chat.last]
+    payload["mapping"][payload["current_node"]]["message"]["content"]["parts"]=["Changed"]
+    with pytest.raises(j.Blocked,match="COGNITION_PARENT_CHANGED"):
+        task.drive(root)
+    assert len(chat.sends)==1 and not (root/"turn-2"/"reanchor-authorized.json").exists()
+
+
+def test_after_ci_scope_inherits_human_goal_not_report(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import ci_observation as ci
+    spec=dict(repository="kymuco/demo",branch="pilot/a",head="a"*40,run_id=123,
+              job="tests",step="JS",marker="JS_OK")
+    calls=[]
+    monkeypatch.setattr(ci,"observe",lambda s:(calls.append(s) or {"status":"observed"}))
+    chat.response_text=lambda p:"Report mentions kymuco/unrelated\nCODEXIA_ACTION: DONE"
+    root=task.start("Review kymuco/demo")
+    task.drive(root)
+    next_task=task.start("Continue the task",after=root.name)
+    task.drive(next_task)
+    child=task.start("Verify CI",after=next_task.name)
+    replies=iter([task.j.canonical(spec)+"\nCODEXIA_ACTION: CI_CHECK",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    assert task.drive(child)[0]=="DONE"
+    assert calls==[spec]
+    job=task.u.read_sealed(child/"task.json")
+    assert ci.request(task.j.canonical(dict(spec,repository="kymuco/unrelated")),ci.scope_goal(job)) is None
+    changed=task.start("Review kymuco/other instead",after=child.name)
+    updated=task.u.read_sealed(changed/"task.json")
+    assert ci.request(task.j.canonical(spec),ci.scope_goal(updated)) is None
+    assert ci.request(task.j.canonical(dict(spec,repository="kymuco/other")),ci.scope_goal(updated))
+    assert "branch rules" in chat.sends[0][1]
+
+
+def test_new_worker_prompt_requests_branch_rule_preflight(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Implement\nSCOPE: kymuco/demo feature branch only\nCHECK: evidence\nCODEXIA_ACTION: DELEGATE",
+                  "Prepared","Done\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Fix kymuco/demo")
+    task.drive(root)
+    assert all("branch rules" in p and "Never change rules" in p for _,p in chat.sends)
+
+def test_after_reanchor_marker_survives_restart_and_terminal_receipt(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import task_recovery as recovery
+    chat.response_text=lambda p:"Initial\nCODEXIA_ACTION: DONE"
+    root=task.start("Review kymuco/demo")
+    task.drive(root)
+    child=task.start("Continue",after=root.name)
+    payload=chat.payloads[chat.last]
+    payload["mapping"][payload["current_node"]]["message"]["content"]["parts"]=["Changed"]
+    original=recovery.approve_reanchor
+    def interrupted(path,intent):
+        original(path,intent)
+        raise RuntimeError("simulated process stop")
+    monkeypatch.setattr(recovery,"approve_reanchor",interrupted)
+    with pytest.raises(RuntimeError,match="simulated process stop"):
+        task.drive(child)
+    assert len(chat.sends)==1
+    monkeypatch.setattr(recovery,"approve_reanchor",original)
+    chat.response_text=lambda p:"Verified\nCODEXIA_ACTION: DONE"
+    assert task.drive(child)==("DONE","Verified\n")
+    assert len(chat.sends)==2 and chat.sends[0][0]!=chat.sends[1][0]
+    assert task.drive(child)[0]=="DONE" and len(chat.sends)==2
+    following=task.start("Next",after=child.name)
+    assert task.u.read_sealed(following/"task.json")["parent"]["anchor"]["conversation_id"]==chat.sends[1][0]
+
+def test_existing_followup_intent_can_reanchor_with_new_runtime(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    from codexia_manual_agent.standalone_host import adaptive_prompt as prompts
+    from codexia_manual_agent.standalone_host import adaptive_task as adaptive, continuous as loop
+    chat.response_text=lambda p:"Prior result\nCODEXIA_ACTION: DONE"
+    root=task.start("Review kymuco/demo")
+    task.drive(root)
+    child=task.start("Continue",after=root.name)
+    # The pre-upgrade task has neither new field. Its original intent must
+    # still match byte-for-byte; only the separate recovery attempt is new.
+    job=task.u.read_sealed(child/"task.json")
+    for key in ("sha256","prompt_policy","ci_scope_goal"):
+        job.pop(key)
+    job=task.u.seal(job)
+    (child/"task.json").unlink()
+    task.rt.write_new(child/"task.json",job)
+    prompt=prompts.message(job,"controller",None,None,task.GITHUB_MENTION,
+                            adaptive.route,j.canonical,None,None,None)
+    body=loop.bind(job,1,"controller",prompt,job["parent"])
+    del body["sha256"]
+    intent=task.u.seal(dict(body,observe_native_activity=True))
+    turn=loop.checkpoint(child,1)
+    task.rt.write_new(turn/"intent.json",intent)
+    original=(turn/"intent.json").read_bytes()
+    payload=chat.payloads[chat.last]
+    payload["mapping"][payload["current_node"]]["message"]["content"]["parts"]=["Changed"]
+    chat.response_text=lambda p:"Recovered\nCODEXIA_ACTION: DONE"
+    assert task.drive(child)==("DONE","Recovered\n")
+    assert (turn/"intent.json").read_bytes()==original
+    assert "branch rules" not in prompt and "branch rules" in chat.sends[-1][1]
+    assert len(chat.sends)==2

@@ -95,9 +95,19 @@ A lost follow-up is checked without resending. For a lost first message supply
 `--recover-chat UUID` for the affected chat. Check remote effects before retrying.
 Use `--after ID` for a new goal in the same pair of chats. Old tasks resume
 under their original protocol. Following up on a legacy result starts fresh
-with the prior goal and saved answer as background.
+with the prior goal and saved answer as background. If the inherited Controller
+parent changed before the first follow-up send was claimed, Codexia retains the
+original intent and observation and starts a fresh Controller with the saved
+human context; it retires the inherited Worker too. This never replaces a
+claimed or uncertain dispatch, nor changes the chat in the middle of a task.
+A follow-up without an explicit repository reference can use the previous
+explicit human goal for read-only `CI_CHECK`; model reports cannot expand that
+scope. New tasks instruct both native roles to inspect effective branch rules
+before repository writes, including feature branches. This is a native-model
+preflight instruction, not a technical interception of connector writes.
 
-Only `publish` invokes the GitHub CLI to export a DONE result. It checks the
+`CI_CHECK` uses the GitHub CLI for scoped read-only observations. The separate
+`publish` command invokes it to export a DONE result. It checks the
 kymuco account, previews the exact Markdown and requires `PUBLISH`. It creates
 `artifacts/TASK_ID.md` on a new `codexia/tasks/TASK_ID` branch of
 `kymuco/github-workspace`. No automatic push to main, merge, or pull request.

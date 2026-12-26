@@ -92,7 +92,7 @@ def diagnose(path,exc):
     row={"error":type(exc).__name__[:64],"claimed":cp._exists(path/"claimed.json"),
          "dispatch":cp._exists(path/"dispatch.json"),"observed":cp._exists(path/"observed.json")}
     if isinstance(exc,j.Blocked) and str(exc) in (
-            "PROJECT_RECOVERY_NOT_FINAL","PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE",
+            "COGNITION_PARENT_CHANGED","PROJECT_RECOVERY_NOT_FINAL","PROJECT_RECOVERY_DISPATCH_NOT_VISIBLE",
             "PROJECT_RECOVERY_BRANCH_CHANGED","PROJECT_RECOVERY_INVALID_HISTORY",
             "PROJECT_RECOVERY_NOT_VERIFIED","PROJECT_RECOVERY_CHAT_CHANGED",
             "BOOTSTRAP_PROMPT_CHANGED"):
@@ -235,7 +235,60 @@ def approve_retry(path,intent):
     rt.write_new(path/"retry-authorized.json",_retry_record(path,intent))
 
 
+# A changed inherited parent is recoverable only before any send was claimed.
+# Keep the original intent and exact negative observation; never reuse the old
+# chat or reclassify an unknown dispatched turn as a new task.
+REANCHOR_SUFFIX = ("\n\nThe inherited Controller chat changed before this task dispatched a turn. "
+                   "Continue from the sealed previous human goal and local report, not from the "
+                   "changed remote chat. Reconcile the authorized target and existing effects "
+                   "before writing; preserve all human restrictions. If required historical "
+                   "authority is unclear, stop before writing rather than infer permission. "
+                   "A repository explicitly named in an inherited human goal may be used for "
+                   "read-only CI_CHECK if the current goal does not name a different repository.")
+
+
+def _reanchor_record(path,intent):
+    j.require(intent.get("number")==1 and intent.get("role")=="controller"
+              and "continuation" in intent and u.read_sealed(path/"intent.json")==intent,
+              "TASK_REANCHOR_INTENT_CHANGED")
+    j.require(not any(cp._exists(path/name) for name in
+                      ("claimed.json","dispatch.json","observed.json","receipt.json",
+                       "media-prepared.json","retry-authorized.json","retry")),
+              "TASK_REANCHOR_ALREADY_CLAIMED")
+    rows=diagnostics(path)
+    j.require(bool(rows),"TASK_REANCHOR_MISSING_OBSERVATION")
+    row=u.read_sealed(rows[-1])
+    j.require(row.get("reason")=="COGNITION_PARENT_CHANGED"
+              and all(row.get(k) is False for k in ("claimed","dispatch","observed")),
+              "TASK_REANCHOR_MISSING_OBSERVATION")
+    return u.seal(dict(schema="codexia.pre-dispatch-reanchor.v1",intent=intent["sha256"],
+                       observation=row["sha256"]))
+
+
+def approve_reanchor(path,intent):
+    j.require(not cp._exists(path/"reanchor-authorized.json") and not cp._exists(path/"reanchor"),
+              "TASK_REANCHOR_ALREADY_AUTHORIZED")
+    rt.write_new(path/"reanchor-authorized.json",_reanchor_record(path,intent))
+
+
+def reanchor_request(prompt,intent):
+    from .adaptive_prompt import BRANCH_PREFLIGHT
+    prompt+=REANCHOR_SUFFIX
+    if BRANCH_PREFLIGHT not in prompt:
+        prompt+=BRANCH_PREFLIGHT
+    body={k:v for k,v in intent.items() if k not in ("sha256","continuation","prior_sha256")}
+    body["prompt_sha256"]=j.sha(prompt)
+    return prompt,u.seal(body)
+
+
 def selected(path,intent=None):
+    reanchor=path/"reanchor-authorized.json"
+    if cp._exists(reanchor):
+        intent=u.read_sealed(path/"intent.json") if intent is None else intent
+        j.require(u.read_sealed(reanchor)==_reanchor_record(path,intent),
+                  "TASK_REANCHOR_AUTHORIZATION_CHANGED")
+        return path/"reanchor",None
+    j.require(not cp._exists(path/"reanchor"),"TASK_REANCHOR_NOT_AUTHORIZED")
     marker=path/"retry-authorized.json"
     if not cp._exists(marker):
         j.require(not cp._exists(path/"retry"),"TASK_RETRY_NOT_AUTHORIZED")

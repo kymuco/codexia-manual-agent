@@ -5,6 +5,19 @@ from . import chat_provisioning as cp, cwa_transport as u, program_authority as 
 from . import local_storage as rt, tasks as t
 
 
+# Conservatively treat an owner/name reference in the current human goal as
+# a new scope. Only a sealed human goal may supply inherited CI scope; the
+# previous result and model reports are never considered.
+REPOSITORY_REFERENCE = re.compile(r"(?<![\w./-])[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?![\w./-])")
+
+
+def scope_goal(job):
+    goal=job["goal"]
+    if REPOSITORY_REFERENCE.search(goal):
+        return goal
+    return job.get("ci_scope_goal") or (job.get("context") or {}).get("goal") or goal
+
+
 def request(body, goal):
     try:
         spec = j.strict(body, limit=4096)
@@ -102,7 +115,7 @@ def saved_observation(path,job,receipt,body):
         record=u.read_sealed(target)
         j.require(all(record[k]==v for k,v in basis.items()),"TASK_CI_OBSERVATION_CHANGED")
         return record["result"]
-    spec=request(body,job["goal"])
+    spec=request(body,scope_goal(job))
     if spec is None:
         result={"status":"unavailable","reason":"CI_REQUEST_INVALID_OR_OUTSIDE_GOAL"}
     else:

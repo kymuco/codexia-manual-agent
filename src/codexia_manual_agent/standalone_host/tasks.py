@@ -55,7 +55,7 @@ def start(goal, auth=None, *, after=None, review=False):
     j.require(auth, "SET_CODEXIA_AUTH_FILE")
     settings = u.settings(Path(auth).expanduser().absolute())
     u.check_settings(settings)
-    parent = worker_parent = context = None
+    parent = worker_parent = context = ci_scope_goal = None
     if after:
         previous=locate(after)
         with rt.owner(previous):
@@ -78,12 +78,24 @@ def start(goal, auth=None, *, after=None, review=False):
                     # Old chats have persistent read-only instructions and different roles.
                     context = dict(goal=old["goal"], result=previous_text)
                     parent = None
+            from . import ci_observation
+            ci_scope_goal=ci_observation.scope_goal(old)
+            if context is not None:
+                # Preserve original human constraints across multiple follow-ups.
+                old_context=old.get("context") or {}
+                earlier=list(old_context.get("earlier_human_goals",[]))
+                if old_context.get("goal"):
+                    earlier.append(old_context["goal"])
+                if earlier:
+                    context["earlier_human_goals"]=earlier
     root = home()/uuid4().hex[:16]
     root.mkdir(mode=0o700)
     rt.write_new(root/"task.json", u.seal(dict(schema=TASK_SCHEMA,task_id=root.name,review=review,
                                               delegation=TASK_DELEGATION,
                                               context=context,worker_parent=worker_parent,
-                                              goal=goal,settings=settings,parent=parent)))
+                                              goal=goal,settings=settings,parent=parent,
+                                              prompt_policy="branch-preflight-v1",
+                                              ci_scope_goal=ci_scope_goal)))
     return root
 
 
@@ -155,9 +167,13 @@ def history(root):
             active,excluded=task_recovery.selected(folder)
             if excluded:
                 folders.append((active,folder.name+"/retry",folder/"retry-authorized.json"))
+            elif active!=folder:
+                folders.append((active,folder.name+"/reanchor",folder/"reanchor-authorized.json"))
     for folder,label,authorization in folders:
         if authorization is not None:
-            print(label,"Recovery · operator-authorized replacement (original outcome unknown)")
+            print(label,"Recovery · "+("fresh Controller (inherited parent changed before dispatch)"
+                  if authorization.name=="reanchor-authorized.json" else
+                  "operator-authorized replacement (original outcome unknown)"))
         if not cp._exists(folder):
             continue
         folder=cp.r.safe_path(folder)
