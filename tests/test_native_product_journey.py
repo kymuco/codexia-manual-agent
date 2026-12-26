@@ -1458,6 +1458,62 @@ def test_adaptive_worker_replacement_and_self_after_pause(tmp_path,monkeypatch):
     assert result["worker_parent"]["anchor"]["conversation_id"]==d[0]
 
 
+
+@pytest.mark.parametrize("empty_action",["SELF","DELEGATE","REPLACE"])
+def test_adaptive_empty_continuation_repairs_in_controller_after_pause(
+        tmp_path,monkeypatch,empty_action,capsys):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["CODEXIA_ACTION: "+empty_action,
+                  "Inspect state\nSCOPE: read only\nCHECK: cite path\nCODEXIA_ACTION: SELF",
+                  "Verified\nCODEXIA_ACTION: DONE"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review kymuco/demo")
+    assert task.drive(root,max_turns=1)[0]=="PAUSED"
+    assert not (root/"result.json").exists() and len(chat.sends)==1
+    assert "ROUTING_REPAIR" in capsys.readouterr().out
+    assert task.drive(root)==("DONE","Verified\n")
+    a,b,c=chat.sends
+    assert a[0]==b[0]==c[0]
+    assert "routing_feedback" in b[1] and "Empty continuation not sent" in b[1]
+    assert "Review kymuco/demo" in b[1] and "Reconcile any previous tool effects" in b[1]
+    assert "self_assignment" in c[1] and "Inspect state" in c[1]
+    assert task.drive(root)==("DONE","Verified\n") and len(chat.sends)==3
+
+
+@pytest.mark.parametrize("second_reply",[
+    "CODEXIA_ACTION: SELF",
+    "Write changes\nCODEXIA_ACTION: DELEGATE",
+    "Do it\nCODEXIA_ACTION: REPLACE\nCODEXIA_ACTION: DONE"])
+def test_adaptive_empty_continuation_has_one_repair_only(tmp_path,monkeypatch,second_reply):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["CODEXIA_ACTION: SELF",second_reply])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review kymuco/demo")
+    assert task.drive(root)[0]=="REVIEW"
+    assert len(chat.sends)==2 and chat.sends[0][0]==chat.sends[1][0]
+    assert task.saved(root)[0]=="REVIEW"
+    assert task.drive(root)[0]=="REVIEW" and len(chat.sends)==2
+
+
+def test_adaptive_empty_self_keeps_worker_report_and_validated_delegation(tmp_path,monkeypatch):
+    task,chat=_task_env(tmp_path,monkeypatch)
+    replies=iter(["Inspect\nSCOPE: read only\nCHECK: cite path\nCODEXIA_ACTION: DELEGATE",
+                  "Observed README.md",
+                  "CODEXIA_ACTION: SELF",
+                  "Check tests\nSCOPE: read only\nCHECK: cite tests\nCODEXIA_ACTION: DELEGATE",
+                  "Observed test file",
+                  "CODEXIA_ACTION: ACCEPT"])
+    chat.response_text=lambda p:next(replies)
+    root=task.start("Review kymuco/demo")
+    assert task.drive(root,max_turns=3)[0]=="PAUSED"
+    assert task.drive(root)==("DONE","Observed test file")
+    a,b,c,d,e,f=chat.sends
+    assert a[0]==c[0]==d[0]==f[0]!=b[0]==e[0]
+    assert "routing_feedback" in d[1] and "Observed README.md" in d[1]
+    assert "Check tests\nSCOPE: read only\nCHECK: cite tests" in e[1]
+    assert "Empty continuation not sent" not in e[1]
+
+
 def test_adaptive_followup_keeps_focus_v1_chats_and_original_goal(tmp_path,monkeypatch):
     task,chat=_task_env(tmp_path,monkeypatch)
     goal="Fix kymuco/demo only on pilot/a; no merge"

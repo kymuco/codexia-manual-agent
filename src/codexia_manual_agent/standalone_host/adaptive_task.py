@@ -93,6 +93,19 @@ def run(root, job, recover, max_turns, review, *, retry_unseen=False):
             incoming, source, role, observation = receipt, "worker", "controller", None
             continue
         action, answer = route(answer)
+        if (action == "REVIEW" and not repaired and answer.strip() in (
+                "CODEXIA_ACTION: DELEGATE", "CODEXIA_ACTION: REPLACE", "CODEXIA_ACTION: SELF")):
+            # A bare continuation is unambiguous but not executable. Keep the
+            # same Controller and one existing repair allowance; do not route it.
+            feedback = (
+                "Empty continuation not sent. Reconcile any previous tool effects "
+                "before retrying uncertain writes. Supply a concrete next action, "
+                "SCOPE and CHECK with one final routing line, or give a complete "
+                "terminal report within the original human scope."
+            )
+            if fresh:
+                print("Controller · ROUTING_REPAIR", flush=True)
+            continue
         if action in ("DELEGATE", "REPLACE", "SELF"):
             if not prompts.focused.valid(answer):
                 if not repaired:
